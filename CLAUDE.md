@@ -26,6 +26,11 @@ Windows에서 도는 개인 음성 비서. 이름("루온")을 부르면 듣고,
   `tailscale serve --bg 8765` 명령, 휴대폰 브라우저의 음성 입력. 사용자의 컴퓨터에서 처음 쓸 때 직접 돌려 확인한다.
   휴대폰에서 로그인할 때 "허용되지 않는 요청입니다"가 나오면, Tailscale이 넘겨주는 `Host`/`X-Forwarded-Host`가
   브라우저의 `Origin`과 다른 것이니 `assistant/remote.py`의 `same_origin`에서 실제로 오는 값을 확인한다.
+- 집 안 기기 조종(`skills/home.py`, `assistant/smartthings.py`)은 가짜 응답으로만 확인했다. 실제 스마트싱스 계정·기기로는
+  돌려 보지 못했다(이 세션 네트워크는 `api.smartthings.com`을 막는다). 개인 토큰은 2024-12-30 이후 발급분이 24시간 만료라
+  오래 쓰려면 OAuth 갱신이 필요하고(아직 구현 안 함), 2026-10부터 API에 유료 플랜이 필요할 수 있다. `control_device`는
+  기기의 `main` 컴포넌트만 쓰고 흔한 기능(switch, switchLevel, audioVolume/Mute, lock, doorControl/windowShade,
+  thermostat*Setpoint)만 다룬다. 세탁기 같은 가전의 '시작'은 기기별이라 장면(run_home_scene)으로 우회한다.
 - 설계도의 `shape`와 `use_learned_skill`의 `arguments`는 속성을 정해 두지 않은 객체다. Gemini가 주 두뇌일 때 이런 도구 정의를
   거부할 수 있다(확인 못 함). 거부하면 `assistant/brain_openai.py`의 `_build_tools`에서 그 두 항목만 문자열로 바꿔 보낸다.
 
@@ -41,6 +46,8 @@ Windows에서 도는 개인 음성 비서. 이름("루온")을 부르면 듣고,
 - `assistant/cad.py` — 도형 설계도(JSON)를 입체로 만들고 STL·OBJ·화면용 자료로 내보낸다(`manifold3d`).
 - `assistant/works.py` — 작업물 보관(`data/works/<이름>/`)과 화면에 띄우기. `assistant/web/`에 화면 틀(3D 보기, 문서, 휴대폰 앱)이 있다.
 - `assistant/remote.py` — 휴대폰 창구(기본 `127.0.0.1:8765`). 비밀번호 로그인, 요청 처리, 작업물 파일 내주기.
+- `assistant/smartthings.py` — 스마트싱스 REST API 클라이언트(기기 목록, 명령 보내기, 장면 실행). 토큰은 `.env`의 `SMARTTHINGS_TOKEN`.
+- `skills/home.py` — 집 안 기기 조종 스킬(`control_device`, `list_devices`, `run_home_scene`, `unlock_door`).
 - `skills/maker.py` — 3D 모델, 보고서, 그림, 웹페이지, 프로그램을 만드는 스킬. `skills/learning.py` — 스스로 스킬을 만들어 설치하는 스킬.
 - `assistant/memory.py` — 장기 기억(`data/memory.json`)과 지난 대화(`data/history.jsonl`).
 - `skills/*.py` — `@skill`로 등록하는 능력들. 파일을 추가하면 자동으로 불러온다. 루온이 스스로 만든 것은 `data/skills/*.py`에 쌓인다.
@@ -57,5 +64,8 @@ Windows에서 도는 개인 음성 비서. 이름("루온")을 부르면 듣고,
   (`use_learned_skill`로 부른다. 도구 목록은 위의 이유로 고정이다).
 - 휴대폰 창구는 로그인하면 이 컴퓨터를 조종할 수 있는 문이다. 기본 주소를 `127.0.0.1` 밖으로 넓히거나, 로그인 없이 되는 주소를
   늘리거나, 작업물 폴더 밖의 파일을 내주게 고치지 않는다. AI가 만든 페이지는 `sandbox` 헤더로 격리해 내준다.
+- 스마트싱스 토큰은 비밀이다(`.env`, 커밋 금지). 집 안 기기 조종은 로그인한 사람이 집을 조종하는 문이므로,
+  되돌리기 어렵거나 안전과 관련된 동작(문 잠금 풀기 등)은 `confirm=`으로 실행 전에 묻는다. 토큰이나 기기 목록을
+  외부로 보내지 않는다.
 - 문서와 그림 틀(`assistant/web/page.html`)은 스크립트를 모두 막는다. AI가 쓴 내용이 그대로 들어가기 때문이다.
 - `.bat` 파일은 UTF-8, CRLF 줄바꿈이어야 한다(`.gitattributes`가 맞춰 준다). 괄호 블록 안에서 `echo`에 괄호를 쓰지 않는다.

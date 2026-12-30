@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 from typing import Callable
 
@@ -26,6 +27,13 @@ COUNCIL_LINE = """
 까다로운 문제처럼 여러 관점이 답을 더 좋게 만들 질문일 때만 회의를 엽니다. 회의에서 나온 의견들은 \
 그대로 읽지 말고, 서로 견주어 가장 좋은 결론 하나로 정리해서 말합니다. 의견이 갈리면 왜 그 결론을 \
 골랐는지 한 문장으로 덧붙입니다.
+"""
+HOME_LINE = """
+집 안 기기 조종: 사용자가 "TV 꺼 줘", "거실 불 켜 줘", "에어컨 켜 줘"처럼 집 안 기기를 움직여 달라고 하면 \
+control_device를 씁니다. 기기 이름이 확실하지 않으면 먼저 list_devices로 어떤 기기가 있는지 봅니다. \
+"취침 모드", "외출 모드"처럼 미리 만들어 둔 모드를 실행할 때는 run_home_scene을 씁니다. 세탁기처럼 동작을 \
+시작하는 가전은 기기마다 방식이 달라 전원만 켜질 수 있으니, 그럴 땐 스마트싱스 앱에서 모드를 만들어 두고 \
+run_home_scene으로 실행하도록 안내합니다. 문 잠금을 푸는 일은 안전을 위해 unlock_door로만 합니다.
 """
 
 SYSTEM_TEMPLATE = """\
@@ -53,6 +61,7 @@ AI 집사처럼 사용자와 말로 대화하며 일을 돕습니다. 사용자�
 스킬이 실패하면 다른 방법을 시도하고, 끝내 안 되면 무엇이 안 됐는지 솔직하게 말합니다. \
 하지 않은 일을 했다고 말하지 않습니다.
 {council_line}
+{home_line}
 당신은 말만 하는 비서가 아니라 직접 만들어 내는 비서입니다. 사용자가 떠오른 생각을 말하면 그것을 눈에 보이는 결과물로 만들어 화면에 띄웁니다.
 - 물건이나 제품의 모양: design_3d로 3D 모델을 만듭니다. 치수나 세부를 일일이 되묻지 말고, 그 물건의 흔한 크기와 구조로 먼저 만들어 보여 준 뒤 고칠 곳을 듣습니다. 둥근 모서리, 버튼, 테두리, 재질 같은 세부까지 넣어 실물처럼 만듭니다. "더 길게", "구멍을 뚫어 줘" 같은 말에는 설계도를 고쳐 같은 이름으로 다시 만듭니다.
 - 조사와 정리: 검색으로 사실을 확인한 뒤 write_report로 문서를 만듭니다.
@@ -136,6 +145,7 @@ class BaseBrain:
             memory=memory.as_text(),
             search_line=SEARCH_YES if self.can_search and config.web_search else SEARCH_NO,
             council_line=COUNCIL_LINE if "consult_council" in REGISTRY else "",
+            home_line=HOME_LINE if os.environ.get("SMARTTHINGS_TOKEN", "").strip() else "",
         )
         self.tools: list[dict] = self._build_tools()
 
