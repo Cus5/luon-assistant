@@ -2,7 +2,7 @@
   "name": "루온",
   "wake_words": ["루온", "루 온", "luon", "ruon"],
   "wake_fuzzy": true,
-  "user_title": "윤성님",
+  "user_title": "주인님",
   "city": "서울",
 
   "main_brain": "auto",
