@@ -313,6 +313,7 @@ def test_calendar_reads_several_days_with_all_day_and_repeats(ctx, seoul):
 
 def test_calendar_explains_setup_and_network_trouble(ctx, monkeypatch):
     monkeypatch.delenv("LUON_CALENDAR_ICS", raising=False)
+    monkeypatch.setenv("LUON_ENV_FILE", str(ctx.config.data_path / "none.env"))
     assert "iCal 형식의 비공개 주소" in call(ctx, "get_calendar")
     monkeypatch.setenv("LUON_CALENDAR_ICS", "file:///c:/secret.txt")
     assert cal.calendar_address() == [] and "연결돼 있지 않습니다" in call(ctx, "get_calendar")
@@ -422,6 +423,7 @@ def test_html_only_mail_is_read_as_plain_text():
 def test_mail_setup_help_and_login_trouble(ctx, monkeypatch):
     monkeypatch.delenv("LUON_MAIL_ADDRESS", raising=False)
     monkeypatch.delenv("LUON_MAIL_PASSWORD", raising=False)
+    monkeypatch.setenv("LUON_ENV_FILE", str(ctx.config.data_path / "none.env"))
     assert "앱 비밀번호" in call(ctx, "check_mail") and "앱 비밀번호" in call(ctx, "read_mail", number=1)
     monkeypatch.setenv("LUON_MAIL_ADDRESS", "me@naver.com")
     monkeypatch.setenv("LUON_MAIL_PASSWORD", "secret")
@@ -453,6 +455,7 @@ def test_briefing_mentions_the_calendar_only_when_connected(monkeypatch):
     import main
 
     monkeypatch.delenv("LUON_CALENDAR_ICS", raising=False)
+    monkeypatch.setenv("LUON_ENV_FILE", "nowhere.env")
     assert main.briefing_request() == main.BRIEFING_REQUEST
     monkeypatch.setenv("LUON_CALENDAR_ICS", "https://calendar.example/a.ics")
     assert "get_calendar" in main.briefing_request()
@@ -547,3 +550,66 @@ def test_every_tool_parameter_has_a_type():
 
     for tool in tool_definitions():
         check(tool["input_schema"], tool["name"])
+
+
+# ---- 연결 도우미 ------------------------------------------------------------
+
+def test_connection_helper_saves_only_after_it_really_works(tmp_path, monkeypatch, seoul):
+    import connect
+
+    env = tmp_path / ".env"
+    env.write_text("ANTHROPIC_API_KEY=keep-me\n# 메모\nLUON_CALENDAR_ICS=\n", encoding="utf-8")
+    shown, opened = [], []
+    answers = iter(["http://not-secure.example/a.ics", "webcal://calendar.example/private-abc/basic.ics"])
+    ok = connect.connect_calendar(cal, env, ask=lambda prompt: next(answers), show=shown.append, open_page=opened.append)
+    text = env.read_text(encoding="utf-8")
+    assert ok and opened == [connect.CALENDAR_PAGE]
+    assert "ANTHROPIC_API_KEY=keep-me" in text and "# 메모" in text  # 다른 줄은 그대로
+    assert "LUON_CALENDAR_ICS=https://calendar.example/private-abc/basic.ics" in text and text.count("LUON_CALENDAR_ICS=") == 1
+    assert any("https://" in line and "아니에요" in line for line in shown) and any("달력이 연결됐어요" in line for line in shown)
+    assert not any("private-abc" in line for line in shown)  # 주소를 화면에 되풀이하지 않는다
+
+
+def test_connection_helper_rejects_a_wrong_mail_password(tmp_path, monkeypatch):
+    import connect
+
+    env = tmp_path / ".env"
+    tries = []
+
+    def open_mailbox():
+        tries.append(cal.mail_account()[1])
+        if tries[-1] != "rightpassword16":
+            raise cal.imaplib.IMAP4.error("AUTHENTICATIONFAILED")
+        return FakeBox({}, unseen=[4, 9])
+
+    monkeypatch.setattr(cal, "open_mailbox", open_mailbox)
+    monkeypatch.setenv("LUON_MAIL_ADDRESS", "")
+    monkeypatch.setenv("LUON_MAIL_PASSWORD", "")
+    shown = []
+    answers = iter(["wrong", "right pass word 16"])
+    ok = connect.connect_mail(cal, env, ask=lambda prompt: next(answers), ask_plain=lambda prompt: "me@gmail.com",
+                              show=shown.append, open_page=lambda url: None)
+    text = env.read_text(encoding="utf-8")
+    assert ok and tries == ["wrong", "rightpassword16"]
+    assert "LUON_MAIL_ADDRESS=me@gmail.com" in text and "LUON_MAIL_PASSWORD=rightpassword16" in text and "wrong" not in text
+    assert any("로그인이 안 됐어요" in line for line in shown) and any("안 읽은 메일은 2통" in line for line in shown)
+    assert not any("rightpassword16" in line for line in shown)
+
+
+def test_skipping_changes_nothing(tmp_path):
+    import connect
+
+    env = tmp_path / ".env"
+    assert connect.connect_calendar(cal, env, ask=lambda prompt: "", show=lambda line: None, open_page=lambda url: None) is False
+    assert connect.connect_mail(cal, env, ask_plain=lambda prompt: "", show=lambda line: None, open_page=lambda url: None) is False
+    assert not env.exists()
+
+
+def test_settings_added_by_the_helper_work_without_a_restart(ctx, tmp_path, monkeypatch):
+    env = tmp_path / "luon.env"
+    monkeypatch.setenv("LUON_ENV_FILE", str(env))
+    monkeypatch.delenv("LUON_CALENDAR_ICS", raising=False)
+    assert cal.calendar_address() == []
+    env.write_text("LUON_CALENDAR_ICS=https://calendar.example/private/basic.ics\n", encoding="utf-8")
+    assert cal.calendar_address() == ["https://calendar.example/private/basic.ics"]
+    assert "컴퓨터 앞" in call(NS(**{**ctx.__dict__, "origin": "remote"}), "open_connection_setup")

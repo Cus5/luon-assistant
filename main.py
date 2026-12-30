@@ -344,7 +344,10 @@ BRIEFING_REQUEST = (
 
 def briefing_request() -> str:
     """켜질 때 AI에게 보내는 부탁. 달력이 연결돼 있으면 오늘 일정도 알려 달라고 덧붙인다."""
-    if not os.environ.get("LUON_CALENDAR_ICS", "").strip():
+    from assistant.skills import skill_module
+
+    module = skill_module("calendar_mail")
+    if module is None or not module.calendar_address():
         return BRIEFING_REQUEST
     return BRIEFING_REQUEST + " 달력이 연결돼 있으니 get_calendar로 오늘 일정도 확인해, 있으면 한 문장으로 덧붙이세요(없으면 말하지 않습니다)."
 

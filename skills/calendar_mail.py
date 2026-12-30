@@ -12,6 +12,8 @@ import html
 import imaplib
 import os
 import re
+import subprocess
+import sys
 import time
 import urllib.parse
 import urllib.request
@@ -19,13 +21,15 @@ import webbrowser
 from datetime import date, datetime, timedelta, timezone
 from email.header import decode_header, make_header
 from email.utils import parseaddr, parsedate_to_datetime
+from pathlib import Path
 
 from assistant.skills import skill
 
 # ---- 달력 -------------------------------------------------------------------
 
 CALENDAR_HELP = (
-    "달력이 아직 연결돼 있지 않습니다. 사용자에게 이렇게 안내하세요: 구글 캘린더(calendar.google.com)의 설정에서 "
+    "달력이 아직 연결돼 있지 않습니다. 사용자가 컴퓨터 앞에 있으면 open_connection_setup으로 연결 도우미를 열어 주는 것이 가장 쉽습니다. "
+    "직접 하려면 이렇게 안내하세요: 구글 캘린더(calendar.google.com)의 설정에서 "
     "왼쪽 '내 캘린더의 설정'에 있는 내 캘린더를 누르고, 맨 아래 '캘린더 통합'의 'iCal 형식의 비공개 주소'를 복사해 "
     "루온 폴더의 .env 파일에 LUON_CALENDAR_ICS=복사한주소 한 줄로 넣은 뒤 루온을 다시 켜면 됩니다. "
     "네이버 캘린더 등 다른 달력도 iCal(ICS) 주소가 있으면 똑같이 됩니다. 이 주소는 비밀번호처럼 남에게 보여 주면 안 됩니다."
@@ -34,9 +38,28 @@ CACHE_SECONDS = 300
 _cache: dict[str, tuple[float, str]] = {}
 
 
+def setting(name: str) -> str:
+    """환경 변수에서 값을 찾고, 없으면 .env 파일을 다시 읽는다(연결 도우미로 방금 넣은 값도 바로 쓰이게)."""
+    value = os.environ.get(name, "").strip()
+    if value:
+        return value
+    from assistant.config import ROOT
+
+    path = Path(os.environ.get("LUON_ENV_FILE", "").strip() or ROOT / ".env")
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        return ""
+    for line in lines:
+        key, found, value = line.strip().partition("=")
+        if found and key.strip() == name:
+            return value.strip().strip('"').strip("'")
+    return ""
+
+
 def calendar_address() -> list[str]:
     """.env에 적어 둔 달력 주소들(여러 개면 띄어쓰기나 쉼표로 구분)."""
-    raw = os.environ.get("LUON_CALENDAR_ICS", "")
+    raw = setting("LUON_CALENDAR_ICS")
     urls = [re.sub(r"^webcal://", "https://", part.strip(), flags=re.IGNORECASE) for part in re.split(r"[\s,]+", raw)]
     return [url for url in urls if url.lower().startswith(("https://", "http://"))]
 
@@ -284,7 +307,8 @@ def add_calendar_event(ctx, title, start, end="", place="", notes=""):
 # ---- 메일 -------------------------------------------------------------------
 
 MAIL_HELP = (
-    "메일이 아직 연결돼 있지 않습니다. 사용자에게 이렇게 안내하세요: 루온 폴더의 .env 파일에 "
+    "메일이 아직 연결돼 있지 않습니다. 사용자가 컴퓨터 앞에 있으면 open_connection_setup으로 연결 도우미를 열어 주는 것이 가장 쉽습니다. "
+    "직접 하려면 이렇게 안내하세요: 루온 폴더의 .env 파일에 "
     "LUON_MAIL_ADDRESS=메일주소 와 LUON_MAIL_PASSWORD=앱비밀번호 두 줄을 넣고 루온을 다시 켜면 됩니다. "
     "지메일은 평소 비밀번호가 아니라 '앱 비밀번호'가 필요합니다(구글 계정 → 보안 → 2단계 인증을 켠 뒤 "
     "myaccount.google.com/apppasswords 에서 만든 16자리). 네이버 메일은 메일 환경설정의 'POP3/IMAP 설정'에서 "
@@ -303,11 +327,11 @@ LAST_LIST: list[bytes] = []  # 방금 읽어 준 목록의 메일 번호들(1번
 
 
 def mail_account():
-    address = os.environ.get("LUON_MAIL_ADDRESS", "").strip()
-    password = os.environ.get("LUON_MAIL_PASSWORD", "").replace(" ", "")
+    address = setting("LUON_MAIL_ADDRESS")
+    password = setting("LUON_MAIL_PASSWORD").replace(" ", "")
     if not address or not password or "@" not in address:
         return None
-    host = os.environ.get("LUON_MAIL_HOST", "").strip() or MAIL_HOSTS.get(address.rsplit("@", 1)[1].lower())
+    host = setting("LUON_MAIL_HOST") or MAIL_HOSTS.get(address.rsplit("@", 1)[1].lower())
     return (address, password, host) if host else None
 
 
@@ -470,7 +494,7 @@ def draft_mail(ctx, subject, body, to=""):
     to = str(to or "").strip()
     if to and not re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+", to):
         return "받는 사람은 메일 주소 하나여야 합니다. 모르면 비워 두세요."
-    mine = os.environ.get("LUON_MAIL_ADDRESS", "").strip().lower()
+    mine = setting("LUON_MAIL_ADDRESS").lower()
     if mine.endswith(("@gmail.com", "@googlemail.com")):
         query = urllib.parse.urlencode({"view": "cm", "fs": "1", "to": to, "su": str(subject), "body": str(body)})
         webbrowser.open("https://mail.google.com/mail/?" + query)
@@ -478,3 +502,26 @@ def draft_mail(ctx, subject, body, to=""):
         query = urllib.parse.urlencode({"subject": str(subject), "body": str(body)}, quote_via=urllib.parse.quote)
         webbrowser.open(f"mailto:{urllib.parse.quote(to)}?{query}")
     return "메일 쓰기 창을 열었습니다. 아직 보내지 않았으니, 내용을 확인하고 '보내기'를 눌러 달라고 전하세요."
+
+
+# ---- 연결 도우미 ------------------------------------------------------------
+
+@skill(
+    "open_connection_setup",
+    "달력이나 메일을 루온에 연결하는 도우미 창을 연다. '달력 연결해 줘', '메일 연결할래'에 쓴다. "
+    "창이 구글 화면을 열어 주고, 사용자가 주소나 앱 비밀번호를 그 창에 직접 붙여 넣으면 연결과 확인까지 끝난다. "
+    "비밀번호와 주소는 절대 대화로 받지 않는다. 창을 열었다고 한 문장으로 전하고, 창의 안내를 따라 달라고 한다.",
+    {"which": {"type": "string", "enum": ["all", "calendar", "mail"], "description": "무엇을 연결할지. 생략하면 둘 다"}},
+)
+def open_connection_setup(ctx, which="all"):
+    if ctx.origin != "local":
+        return "연결은 컴퓨터 앞에서 해야 합니다. 컴퓨터에서 '달력 연결해 줘'라고 말하거나 연결.bat을 실행해 달라고 안내하세요."
+    if sys.platform != "win32":
+        return "연결 도우미는 Windows에서만 열 수 있습니다."
+    from assistant.config import ROOT
+
+    which = which if which in ("all", "calendar", "mail") else "all"
+    subprocess.Popen(  # noqa: S603 - 루온 자신의 파이썬으로 자기 폴더의 도우미를 연다
+        [sys.executable, str(ROOT / "connect.py"), which], cwd=str(ROOT), creationflags=subprocess.CREATE_NEW_CONSOLE,
+    )
+    return "연결 도우미 창을 열었습니다. 창에 나오는 안내를 따라 주소나 앱 비밀번호를 그 창에 직접 붙여 넣어 달라고 전하세요."
