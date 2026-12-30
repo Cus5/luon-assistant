@@ -81,6 +81,9 @@ class Config:
     remote_host: str = "127.0.0.1"
     remote_port: int = 8765
 
+    # 데스크톱 창을 전체 화면으로 시작할지. F11로 작은 창과 오간다.
+    hud_fullscreen: bool = True
+
     # 루온이 키보드와 마우스를 대신 움직여 다른 프로그램을 조작해도 되는지.
     pc_control: bool = True
 

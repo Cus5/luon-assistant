@@ -9,10 +9,11 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import font
 
-from PIL import ImageChops, ImageTk
+from PIL import Image, ImageChops, ImageTk
 
 from .icons import glyph, panel
 from .orb import INK, Orb, backdrop
+from .stage import Stage
 from local_brain import HELP
 
 WHITE = "#f4f6ff"
@@ -39,7 +40,7 @@ TOOLS = {"consult_council": "여러 AI의 의견을 모으고 있어요", "get_w
          "look_at_screen": "화면 확인 중", "read_notes": "메모 확인 중", "add_note": "메모 저장 중"}
 
 
-class Window:
+class Window(Stage):
     def __init__(self, session):
         self.s = session
         self.root = root = tk.Tk()
@@ -47,7 +48,8 @@ class Window:
         self.name = session.config.name
         root.title(self.name)
         self.pinned = getattr(session.config, "hud_on_top", True)
-        root.attributes("-topmost", self.pinned)
+        self.full = getattr(session.config, "hud_fullscreen", True)
+        self.orb_zoom, self.hint_at, self.placed = 0, None, False
         root.configure(bg=INK)
         root.resizable(False, False)
         self.icon = ImageTk.PhotoImage(glyph("logo", BLUE, 48))
@@ -87,6 +89,7 @@ class Window:
         self.c.bind("<Leave>", self._unhover)
         self.c.bind("<MouseWheel>", lambda e: self.log.yview_scroll(-int(e.delta/120)*3, "units"))
         root.bind("<Escape>", lambda _: self.s.hush() or self.go("home"))
+        root.bind("<F11>", lambda _: self.fullscreen())
         for key, func in (("m", self.mic), ("h", lambda: self.go("history")), ("t", lambda: self.go("timer")),
                           ("j", self.mini), ("n", lambda: self.go("notes")), ("l", lambda: self.go("chat"))):
             root.bind(f"<Control-{key}>", lambda _, fn=func: fn())
@@ -107,10 +110,44 @@ class Window:
         except (OSError, AttributeError):
             pass
 
+    @property
+    def staged(self):
+        """The full-screen layout is showing (see stage.py)."""
+        return self.full and not self.compact
+
+    @property
+    def talk(self):
+        """The page that shows the conversation: the stage itself when full screen."""
+        return "home" if self.staged else "chat"
+
+    def fullscreen(self):
+        self.full = not self.staged
+        self.compact = False
+        self._resize()
+
     def _resize(self):
-        self.w, self.h = (363, 142) if self.compact else (WIDTH, HEIGHT)
-        self.root.geometry(f"{self.w}x{self.h}")
-        self.layout = None
+        root = self.root
+        root.attributes("-fullscreen", self.staged)
+        root.attributes("-topmost", self.pinned and not self.staged)  # full screen must not cover what Luon opens
+        if self.staged:
+            self.w, self.h = root.winfo_screenwidth(), root.winfo_screenheight()
+            self.stage_metrics()
+            self.placed = False
+        else:
+            self.w, self.h = (363, 142) if self.compact else (WIDTH, HEIGHT)
+            spot = "" if self.placed else f"+{(root.winfo_screenwidth()-self.w)//2}+{(root.winfo_screenheight()-self.h)//2}"
+            root.geometry(f"{self.w}x{self.h}{spot}")
+            self.placed = True
+            root.after(60, self._caption)  # the dark title bar is lost while full screen
+        size, k = (20, self.k) if self.staged else (15, 1)
+        px = lambda n: -round(n * k)
+        self.entry.configure(font=(self.ko, px(22 if self.staged else 15)), bg=INK if self.staged else SOFT,
+                             insertbackground=BLUE if self.staged else WHITE, insertwidth=max(2, round(2 * k)))
+        self.log.configure(font=(self.ko, px(size)), spacing2=round(4 * k), wrap="word" if self.staged else "char")
+        self.log.tag_configure("label", font=(self.ko, px(size - 4), "bold"), spacing1=round(12 * k), spacing3=round(4 * k))
+        self.log.tag_configure("me", font=(self.ko, px(size - 4), "bold"), spacing1=round(12 * k), spacing3=round(4 * k))
+        self.log.tag_configure("body", spacing3=round(12 * k))
+        self.layout = self.last_doc = None
 
     def _scroll(self, start, end):
         self.scroll.delete("all")
@@ -230,6 +267,7 @@ class Window:
 
     def _orb(self, x, y, size):
         self.orb = Orb(size)
+        self.orb_zoom = 0
         w,h = (WIDTH, 326) if size > 150 else (size + 18, size + 18)
         bg = backdrop(w,h,size*.4 if size > 150 else size*.25)
         self.picture(x,y,bg)
@@ -242,7 +280,7 @@ class Window:
             return
         state = self.s.state
         idle = state in ("keyboard", "standby", "starting")
-        if now-self.last_frame < (1/13 if idle else 1/26):
+        if now-self.last_frame < ((1/8 if idle else 1/20) if self.orb_zoom else (1/13 if idle else 1/26)):
             return
         self.phase += min(.1, now-self.last_frame) * (.44 if idle else 1.85 if state=="thinking" else 1.)
         self.last_frame = now
@@ -251,6 +289,11 @@ class Window:
             energy = abs(math.sin(now*6) * math.cos(now*2))
         self.smooth += (energy-self.smooth)*.45
         im = ImageChops.add(self.orb_bg,self.orb.render(self.phase,self.smooth,float(state=="thinking")))
+        if self.orb_zoom:
+            im = im.resize((self.orb_zoom, self.orb_zoom), Image.Resampling.BILINEAR)
+            if self.c.itemcget(self.orb_item, "image") and self.frame.width() == self.orb_zoom:
+                self.frame.paste(im)  # reusing the large picture is much cheaper than making a new one
+                return
         self.frame = ImageTk.PhotoImage(im)
         self.c.itemconfig(self.orb_item,image=self.frame)
 
@@ -274,7 +317,14 @@ class Window:
     def placeholder(self, _=None):
         if not self.entry_hint or self.compact or self.question:
             return
-        if self.entry.get() or self.root.focus_get() is self.entry:
+        if self.staged:  # the hint stays while the field is empty; the bar stands in for the cursor until it has focus
+            focused = self.root.focus_get() is self.entry
+            self.c.itemconfigure("caret", state="hidden" if focused else "normal")
+            if self.entry.get():
+                self.hint.place_forget()
+            else:
+                self.hint.place(x=self.hint_at[0], y=self.hint_at[1], height=self.hint_at[2])
+        elif self.entry.get() or self.root.focus_get() is self.entry:
             self.hint.place_forget()
         else:
             self.hint.place(x=78,y=515,height=30)
@@ -312,8 +362,9 @@ class Window:
             self.log.config(state="disabled")
             self.last_doc = doc
             self.log.yview_moveto(1.0 if end else 0.)
-        self.log.place(x=28,y=top,width=389,height=bottom-top)
-        self.scroll.place(x=431,y=top,width=4,height=bottom-top)
+        left, width = (self.col, self.colw - 16) if self.staged else (28, 389)
+        self.log.place(x=left,y=top,width=width,height=bottom-top)
+        self.scroll.place(x=left+width+10,y=top,width=4,height=bottom-top)
         if end and doc != self.last_render:
             self.log.see("end")
         self.last_render = doc
@@ -373,6 +424,8 @@ class Window:
 
 
     def _timers(self):
+        if self.staged:
+            return self.stage_timers()
         self.c.delete("timer")
         self.buttons = [b for b in self.buttons if b[5]!="타이머 취소"]
         timers = self.s.ctx.timers.list() if self.s.ctx else []
@@ -394,6 +447,8 @@ class Window:
         if state == "standby" and self.ignored:
             sub = f"넘긴 말   ·   {self.ignored[:24]}"
         notice = self.notice if now < self.notice_end else ""
+        if self.staged:
+            return self.stage_status(now, state, main, sub, notice)
         key = (main,sub,notice,self.s.mic,self.review is not None,self.greeting)
         if key != self.status_key:
             self.c.delete("status")
@@ -435,6 +490,8 @@ class Window:
         self.buttons.clear()
         self.status_key = None
         self.layout = (self.page,self.compact,self.s.mic,self.s.provider,self.question)
+        if self.staged:
+            return self.stage_draw()
         if self.question:
             self.txt(223,88,"실행할까요?",24,WHITE,bold=True)
             self._document([("확인 요청",self.question)],130,467)
@@ -456,7 +513,7 @@ class Window:
     def decide(self, yes):
         self.question = ""
         self.s.decide(yes)
-        self.go("chat")
+        self.go(self.talk)
 
     def review_choice(self, yes):
         self.request("제안 수락" if yes else "제안 거절")
@@ -481,7 +538,7 @@ class Window:
     def request(self, text):
         if self.s.submit(text):
             self.entry.delete(0,"end")
-            self.go("chat")
+            self.go(self.talk)
         else:
             self.show("진행 중인 작업이 끝나면 다시 보내 주세요.")
 
@@ -535,7 +592,7 @@ class Window:
                 self.last = value
             if kind in ("alarm","error") or self.page=="home":
                 if not self.compact:
-                    self.go("chat")
+                    self.go(self.talk)
             self.layout = None
 
     def tick(self):
@@ -547,6 +604,8 @@ class Window:
                 break
         if self.layout != (self.page,self.compact,self.s.mic,self.s.provider,self.question):
             self.draw()
+        if self.question and self.staged:
+            self._animate(now)
         if not self.question:
             self._status(now)
             self._animate(now)

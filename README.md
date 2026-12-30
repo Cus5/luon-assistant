@@ -206,6 +206,7 @@ Claude는 키 대신 로그인으로도 쓸 수 있습니다: `ant auth login   
 | `voice` | 목소리. 남성 `ko-KR-InJoonNeural`, 여성 `ko-KR-SunHiNeural` |
 | `tts_engine` | `edge`(키 없이 쓰는 기본 음성) 또는 `gemini`(더 사람 같은 음성. 아래 설명 참고) |
 | `gemini_voice`, `voice_style`, `tts_model` | Gemini 음성의 목소리 이름(예: `Leda`), 말하기 지시, 모델 이름 |
+| `hud_fullscreen` | 데스크톱 창을 전체 화면으로 시작할지. 창에서 F11을 누르면 작은 창과 오갑니다 |
 | `pc_control` | 루온이 키보드와 마우스를 대신 움직여 다른 프로그램을 조작하게 둘지. 끄려면 `false` |
 | `remote`, `remote_port` | 휴대폰 창구를 열지, 몇 번 포트로 열지 (기본 8765) |
 
