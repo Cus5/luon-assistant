@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#04101c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>{{NAME}}</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #04101c; color: #d7e9f3;
+    font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 10px; padding: 12px 16px;
+    padding-top: calc(12px + env(safe-area-inset-top)); border-bottom: 1px solid rgba(53, 224, 255, .25); }
+  header h1 { margin: 0; font-size: 19px; color: #35e0ff; letter-spacing: 3px; flex: 1; }
+  #state { font-size: 12px; color: #7fa5b9; }
+  button { font: inherit; color: #d7e9f3; background: rgba(53, 224, 255, .1); border: 1px solid rgba(53, 224, 255, .4);
+    border-radius: 9px; padding: 9px 13px; cursor: pointer; }
+  button.on { background: rgba(53, 224, 255, .32); color: #fff; }
+  button:disabled { opacity: .45; }
+  #log { flex: 1; overflow-y: auto; padding: 14px 14px 6px; display: flex; flex-direction: column; gap: 10px; }
+  .me, .luon, .note { max-width: 86%; padding: 9px 13px; border-radius: 14px; line-height: 1.55; white-space: pre-wrap;
+    overflow-wrap: anywhere; }
+  .me { align-self: flex-end; background: rgba(53, 224, 255, .2); border-bottom-right-radius: 4px; }
+  .luon { align-self: flex-start; background: rgba(255, 255, 255, .07); border-bottom-left-radius: 4px; }
+  .note { align-self: center; font-size: 12px; color: #7fa5b9; padding: 2px 8px; }
+  .card { align-self: flex-start; max-width: 86%; border: 1px solid rgba(53, 224, 255, .4); border-radius: 12px;
+    padding: 10px 12px; background: rgba(6, 24, 40, .8); }
+  .card b { color: #a8ecff; overflow-wrap: anywhere; }
+  .card small { display: block; color: #7fa5b9; margin: 2px 0 8px; }
+  .card a { display: inline-block; margin: 0 6px 4px 0; padding: 6px 11px; border-radius: 8px; font-size: 14px;
+    color: #04101c; background: #35e0ff; text-decoration: none; }
+  .card a.file { color: #cfefff; background: none; border: 1px solid rgba(53, 224, 255, .4); }
+  .ask { align-self: stretch; border: 1px solid #ffb347; border-radius: 12px; padding: 12px; background: rgba(255, 179, 71, .08); }
+  .ask p { margin: 0 0 10px; }
+  .ask button { margin-right: 8px; min-width: 84px; }
+  form { display: flex; gap: 8px; padding: 10px 12px; padding-bottom: calc(10px + env(safe-area-inset-bottom));
+    border-top: 1px solid rgba(53, 224, 255, .25); }
+  input { flex: 1; min-width: 0; font: inherit; font-size: 16px; color: #fff; background: rgba(255, 255, 255, .07);
+    border: 1px solid rgba(53, 224, 255, .35); border-radius: 9px; padding: 10px 12px; }
+  #login { margin: auto; width: min(88vw, 340px); text-align: center; }
+  #login h2 { color: #35e0ff; letter-spacing: 6px; font-size: 30px; margin: 0 0 6px; }
+  #login p { color: #7fa5b9; font-size: 14px; margin: 0 0 18px; }
+  #login form { border: 0; padding: 0; flex-direction: column; }
+  #problem { color: #ff9a8a; min-height: 1.4em; font-size: 14px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<section id="login" hidden>
+  <h2>{{NAME}}</h2>
+  <p>접속 비밀번호를 입력해 주세요.</p>
+  <form id="loginForm">
+    <input id="password" type="password" autocomplete="current-password" placeholder="비밀번호" required>
+    <button>들어가기</button>
+    <div id="problem"></div>
+  </form>
+</section>
+
+<header id="top" hidden>
+  <h1>{{NAME}}</h1>
+  <span id="state"></span>
+  <button id="speak" title="답을 소리로 읽기">소리</button>
+  <button id="worksButton">작업물</button>
+</header>
+<div id="log" hidden></div>
+<form id="talk" hidden>
+  <button type="button" id="mic" title="말로 입력">말하기</button>
+  <input id="text" autocomplete="off" placeholder="{{NAME}}에게 말하기" enterkeyhint="send">
+  <button id="send">보내기</button>
+</form>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const log = $("log");
+let busy = false, speakOn = localStorage.getItem("speak") === "1";
+
+async function api(path, body) {
+  const options = body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  };
+  const response = await fetch(path, { credentials: "same-origin", ...options });
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 401) { show(false); throw new Error("로그인이 필요합니다."); }
+  if (!response.ok) throw new Error(data.error || "요청이 실패했습니다.");
+  return data;
+}
+
+function show(signedIn) {
+  $("login").hidden = signedIn;
+  for (const id of ["top", "log", "talk"]) $(id).hidden = !signedIn;
+  if (signedIn) $("text").focus(); else $("password").focus();
+}
+
+function add(kind, text) {
+  const item = document.createElement("div");
+  item.className = kind;
+  item.textContent = text;
+  log.append(item);
+  log.scrollTop = log.scrollHeight;
+  return item;
+}
+
+function addWork(work) {
+  const card = document.createElement("div"), title = document.createElement("b"), note = document.createElement("small");
+  card.className = "card";
+  title.textContent = work.title;
+  note.textContent = [work.kind, work.note].filter(Boolean).join(" · ");
+  card.append(title, note);
+  const link = (label, url, file) => {
+    const a = document.createElement("a");
+    a.textContent = label; a.href = url; a.target = "_blank"; a.rel = "noopener";
+    if (file) a.className = "file";
+    card.append(a);
+  };
+  if (work.url.endsWith(".html")) link("열어 보기", work.url);
+  for (const file of work.files) link(file.name, file.url, true);
+  log.append(card);
+  log.scrollTop = log.scrollHeight;
+}
+
+function speak(text) {
+  if (!speakOn || !window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  const words = new SpeechSynthesisUtterance(text);
+  words.lang = "ko-KR";
+  speechSynthesis.speak(words);
+}
+
+function askYesNo(job, question) {
+  return new Promise((resolve) => {
+    const box = document.createElement("div"), text = document.createElement("p");
+    box.className = "ask";
+    text.textContent = question;
+    box.append(text);
+    for (const [label, yes] of [["예", true], ["아니요", false]]) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.onclick = async () => {
+        box.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+        button.classList.add("on");
+        await api("/api/answer", { job, yes }).catch(() => {});
+        resolve();
+      };
+      box.append(button);
+    }
+    log.append(box);
+    log.scrollTop = log.scrollHeight;
+    speak(question);
+  });
+}
+
+const ACTIVITY = { consult_council: "다른 AI들과 상의하는 중", design_3d: "3D 모델을 만드는 중", write_report: "문서를 쓰는 중",
+  draw_diagram: "그림을 그리는 중", make_webpage: "웹페이지를 만드는 중", make_program: "프로그램을 만드는 중",
+  run_program: "프로그램을 실행하는 중", learn_skill: "새 능력을 익히는 중" };
+
+async function send(text) {
+  if (busy || !text.trim()) return;
+  busy = true;
+  $("send").disabled = true;
+  add("me", text);
+  const waiting = add("note", "생각하는 중…");
+  try {
+    const { job } = await api("/api/ask", { text });
+    let seen = -1, asked = -1;
+    for (;;) {
+      const state = await api(`/api/job?id=${encodeURIComponent(job)}&seen=${seen}`);
+      seen = state.version;
+      if (state.activity) waiting.textContent = (ACTIVITY[state.activity] || "일하는 중") + "…";
+      if (state.status === "confirm" && asked !== state.version) {
+        asked = state.version;
+        await askYesNo(job, state.question);
+      } else if (state.status === "done") {
+        waiting.remove();
+        add("luon", state.reply);
+        state.works.forEach(addWork);
+        speak(state.reply);
+        break;
+      }
+    }
+  } catch (error) {
+    waiting.textContent = error.message || "연결이 끊겼습니다. 컴퓨터가 켜져 있는지 확인해 주세요.";
+  }
+  busy = false;
+  $("send").disabled = false;
+}
+
+$("talk").onsubmit = (event) => {
+  event.preventDefault();
+  const text = $("text").value;
+  $("text").value = "";
+  send(text);
+};
+
+$("loginForm").onsubmit = async (event) => {
+  event.preventDefault();
+  $("problem").textContent = "";
+  try {
+    await api("/api/login", { password: $("password").value });
+    $("password").value = "";
+    show(true);
+  } catch (error) {
+    $("problem").textContent = error.message;
+  }
+};
+
+$("speak").classList.toggle("on", speakOn);
+$("speak").onclick = () => {
+  speakOn = !speakOn;
+  localStorage.setItem("speak", speakOn ? "1" : "0");
+  $("speak").classList.toggle("on", speakOn);
+  if (!speakOn && window.speechSynthesis) speechSynthesis.cancel();
+};
+
+$("worksButton").onclick = async () => {
+  try {
+    const { works } = await api("/api/works");
+    add("note", works.length ? "지금까지 만든 작업물" : "아직 만든 작업물이 없습니다.");
+    works.forEach(addWork);
+  } catch (error) { add("note", error.message); }
+};
+
+// 말로 입력하기: 휴대폰 브라우저의 음성 인식을 쓴다. 지원하지 않는 브라우저에서는 버튼을 숨긴다.
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!Recognition || !window.isSecureContext) {
+  $("mic").hidden = true;
+} else {
+  const ears = new Recognition();
+  ears.lang = "ko-KR";
+  ears.interimResults = false;
+  let listening = false;
+  ears.onresult = (event) => send(event.results[0][0].transcript);
+  ears.onend = () => { listening = false; $("mic").classList.remove("on"); $("mic").textContent = "말하기"; };
+  ears.onerror = (event) => { if (event.error === "not-allowed") add("note", "마이크 사용을 허용해 주세요."); };
+  $("mic").onclick = () => {
+    if (listening) { ears.stop(); return; }
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    try { ears.start(); } catch (error) { return; }
+    listening = true;
+    $("mic").classList.add("on");
+    $("mic").textContent = "듣는 중";
+  };
+}
+
+fetch("/api/me").then((r) => r.json()).then((me) => show(me.signed_in)).catch(() => show(false));
+</script>
+</body>
+</html>

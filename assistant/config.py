@@ -65,6 +65,11 @@ class Config:
     # 켜질 때 인사와 함께 시간·날씨를 알려 준다.
     startup_briefing: bool = True
 
+    # 휴대폰 창구. 기본 주소 127.0.0.1은 이 컴퓨터 안에서만 열린다(밖에서는 Tailscale이 이어 준다).
+    remote: bool = True
+    remote_host: str = "127.0.0.1"
+    remote_port: int = 8765
+
     # 기억 설정.
     max_turns: int = 40
     recall_turns: int = 6

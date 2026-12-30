@@ -231,7 +231,14 @@ def build(config, text_mode: bool, mute: bool):
         print(NO_KEY_HELP)
         return None
 
+    from assistant.skills import LEARNED_PREFIX
+    from assistant.switchboard import Switchboard
+
     failed = load_skills(ROOT / "skills")
+    learned_folder = config.data_path / "skills"
+    learned = sorted(learned_folder.glob("*.py")) if learned_folder.is_dir() else []
+    if learned:  # 루온이 스스로 만들어 둔 스킬들
+        failed += load_skills(learned_folder, LEARNED_PREFIX)
     if failed:
         print(f"불러오지 못한 스킬 파일: {', '.join(failed)}")
 
@@ -257,15 +264,32 @@ def build(config, text_mode: bool, mute: bool):
         ears = Ears(Transcriber(config.stt_engine, config.whisper_model))
         chat = VoiceChat(config, ears, voice or make_voice(), ctx.timers, board, Sounds(config.sound_cues))
 
-    brain = council_module.make_brain(main_member, config, memory, ctx, chat.confirm, chat.on_tool)
+    # 두뇌는 하나고 말을 거는 곳은 여럿(컴퓨터, 휴대폰)이라, 교환대를 사이에 둔다.
+    desk = Switchboard(ctx, chat)
+    desk.brain = council_module.make_brain(main_member, config, memory, ctx, desk.confirm, desk.on_tool)
 
     print(f"주 두뇌: {main_member.label} ({main_member.model})")
     if len(members) >= 2:
         print("회의 참여: " + ", ".join(f"{m.label} ({m.model})" for m in members))
     else:
         print("키가 하나뿐이라 회의 없이 혼자 답합니다. 다른 AI의 키를 .env에 추가하면 회의에 합류합니다.")
-    print(f"기억해 둔 것: {len(memory.facts)}개")
-    return chat, brain, ctx, board
+    print(f"기억해 둔 것: {len(memory.facts)}개, 스스로 배운 스킬: {len(learned)}개")
+    return chat, desk, ctx, board
+
+
+def start_remote(desk, config) -> None:
+    """휴대폰에서 접속할 창구를 연다. 실패해도 비서는 그대로 쓴다."""
+    if not config.remote:
+        return
+    try:
+        from assistant.remote import Remote
+
+        remote = Remote(desk, config, describe_error)
+        remote.start()
+    except OSError as exc:
+        print(f"휴대폰 창구를 열지 못했습니다(포트 {config.remote_port}): {exc}")
+        return
+    print(f"휴대폰 창구: http://localhost:{remote.port} (비밀번호: {remote.password_source})")
 
 
 BRIEFING_REQUEST = (
@@ -366,6 +390,7 @@ def main() -> int:
     if built is None:
         return 1
     chat, brain, ctx, board = built
+    start_remote(brain, config)
     try:
         if args.text or args.no_hud or not config.hud:
             run(chat, brain, ctx, config, args.text)

@@ -1,6 +1,7 @@
 """스킬(비서가 쓸 수 있는 능력) 등록과 실행.
 
 skills 폴더에 파이썬 파일을 넣고 @skill 로 함수를 감싸면 비서의 새 능력이 된다.
+비서가 스스로 만든 스킬은 data/skills 폴더에 따로 쌓인다.
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ class Skill:
 
 
 REGISTRY: dict[str, Skill] = {}
+# 비서가 스스로 만든 스킬(data/skills)은 원래 있던 스킬과 모듈 이름이 겹치지 않게 따로 불러온다.
+LEARNED_PREFIX = "luon_learned_"
 
 
 def skill(
@@ -43,22 +46,28 @@ def skill(
     return decorator
 
 
-def load_skills(folder: Path) -> list[str]:
+def load_file(path: Path, prefix: str = "jarvis_skill_") -> str | None:
+    """스킬 파일 하나를 불러온다. 실패하면 오류 내용을 돌려준다."""
+    module_name = prefix + path.stem
+    try:
+        spec = importlib.util.spec_from_file_location(module_name, path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[module_name] = module
+        spec.loader.exec_module(module)
+    except Exception as exc:
+        traceback.print_exc()
+        sys.modules.pop(module_name, None)
+        return f"{type(exc).__name__}: {exc}"
+    return None
+
+
+def load_skills(folder: Path, prefix: str = "jarvis_skill_") -> list[str]:
     """folder 안의 모든 .py 파일을 불러온다. 실패한 파일 이름 목록을 돌려준다."""
-    failed = []
-    for path in sorted(folder.glob("*.py")):
-        if path.name.startswith("_"):
-            continue
-        module_name = f"jarvis_skill_{path.stem}"
-        try:
-            spec = importlib.util.spec_from_file_location(module_name, path)
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[module_name] = module
-            spec.loader.exec_module(module)
-        except Exception:
-            traceback.print_exc()
-            failed.append(path.name)
-    return failed
+    return [
+        path.name
+        for path in sorted(folder.glob("*.py"))
+        if not path.name.startswith("_") and load_file(path, prefix) is not None
+    ]
 
 
 def tool_definitions() -> list[dict]:

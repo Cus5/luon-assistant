@@ -23,7 +23,6 @@ from assistant.memory import Memory  # noqa: E402
 from assistant.voice import clean_for_speech  # noqa: E402
 from main import is_yes, squash  # noqa: E402
 
-skills_module.load_skills(ROOT / "skills")
 pc = sys.modules["jarvis_skill_pc"]
 weather = sys.modules["jarvis_skill_weather"]
 

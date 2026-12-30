@@ -17,6 +17,13 @@ Windows에서 도는 개인 음성 비서. 이름("루온")을 부르면 듣고,
 - 이 코드는 처음에 Linux에서 작성됐다. 마이크 입력(`sounddevice`), 음성 재생(MCI), 알림음(`winsound`),
   프로그램 실행·볼륨·화면 캡처는 Windows에서 실제로 돌려 확인한 적이 없으니, 그 부분을 고치면 직접 실행해 본다.
 - GPT·Gemini 기본 모델 이름(`config.json`의 `models`)은 확인되지 않았다. 모델을 못 찾는다는 오류가 나면 공식 문서에서 현재 이름을 확인한다.
+- 만들기·배우기·휴대폰 창구는 Linux에서 가짜 AI 응답과 실제 브라우저(Chromium)로 확인했다. 아직 확인하지 못한 것:
+  실제 AI가 쓴 3D 설계도의 품질, Windows에서 작업물이 브라우저로 열리는지(`os.startfile`), `휴대폰-연결.bat`과
+  `tailscale serve --bg 8765` 명령, 휴대폰 브라우저의 음성 입력. 사용자의 컴퓨터에서 처음 쓸 때 직접 돌려 확인한다.
+  휴대폰에서 로그인할 때 "허용되지 않는 요청입니다"가 나오면, Tailscale이 넘겨주는 `Host`/`X-Forwarded-Host`가
+  브라우저의 `Origin`과 다른 것이니 `assistant/remote.py`의 `same_origin`에서 실제로 오는 값을 확인한다.
+- 설계도의 `shape`와 `use_learned_skill`의 `arguments`는 속성을 정해 두지 않은 객체다. Gemini가 주 두뇌일 때 이런 도구 정의를
+  거부할 수 있다(확인 못 함). 거부하면 `assistant/brain_openai.py`의 `_build_tools`에서 그 두 항목만 문자열로 바꿔 보낸다.
 
 ## 구조
 
@@ -26,8 +33,13 @@ Windows에서 도는 개인 음성 비서. 이름("루온")을 부르면 듣고,
 - `assistant/council.py` — 키가 있는 AI 찾기, 주 두뇌 고르기, 여러 AI 회의(`consult_council` 스킬).
 - `assistant/ears.py` — 말소리 구간 검출, 음성 인식, 호출어 판별(비슷한 발음 허용).
 - `assistant/voice.py`, `sounds.py`, `hud.py` — 목소리, 알림음, 상태 창.
+- `assistant/switchboard.py` — 두뇌 하나를 컴퓨터 앞 대화와 휴대폰 요청이 차례로 쓰게 하는 교환대. 확인 질문을 말 건 쪽으로 보낸다.
+- `assistant/cad.py` — 도형 설계도(JSON)를 입체로 만들고 STL·OBJ·화면용 자료로 내보낸다(`manifold3d`).
+- `assistant/works.py` — 작업물 보관(`data/works/<이름>/`)과 화면에 띄우기. `assistant/web/`에 화면 틀(3D 보기, 문서, 휴대폰 앱)이 있다.
+- `assistant/remote.py` — 휴대폰 창구(기본 `127.0.0.1:8765`). 비밀번호 로그인, 요청 처리, 작업물 파일 내주기.
+- `skills/maker.py` — 3D 모델, 보고서, 그림, 웹페이지, 프로그램을 만드는 스킬. `skills/learning.py` — 스스로 스킬을 만들어 설치하는 스킬.
 - `assistant/memory.py` — 장기 기억(`data/memory.json`)과 지난 대화(`data/history.jsonl`).
-- `skills/*.py` — `@skill`로 등록하는 능력들. 파일을 추가하면 자동으로 불러온다.
+- `skills/*.py` — `@skill`로 등록하는 능력들. 파일을 추가하면 자동으로 불러온다. 루온이 스스로 만든 것은 `data/skills/*.py`에 쌓인다.
 - 설정은 `config.json`(기본값) 위에 `config.local.json`(사용자 것, 커밋 안 함)을 덮어쓴다.
 
 ## 지켜야 할 것
@@ -36,4 +48,10 @@ Windows에서 도는 개인 음성 비서. 이름("루온")을 부르면 듣고,
   중간을 고치면 API가 이전 생각 블록을 거부한다. 앞부분을 잘라낼 때는 `_trim`처럼 생각 블록을 모두 지운다.
 - 비서의 답은 소리로 읽힌다. 프롬프트와 스킬 결과 문구는 듣기 좋은 짧은 한국어로 쓴다.
 - 되돌리기 어려운 스킬(컴퓨터 끄기 등)은 `confirm=`으로 실행 전에 사용자에게 묻게 한다.
+- AI가 쓴 코드를 이 컴퓨터에서 실행하는 길은 `learn_skill`과 `run_program` 둘뿐이고, 둘 다 실행 전에 사용자에게 묻는다.
+  사용자가 고른 방식이니 묻지 않고 실행하는 길을 새로 만들지 않는다. 실행 중에 배운 스킬을 도구 목록에 끼워 넣지도 않는다
+  (`use_learned_skill`로 부른다. 도구 목록은 위의 이유로 고정이다).
+- 휴대폰 창구는 로그인하면 이 컴퓨터를 조종할 수 있는 문이다. 기본 주소를 `127.0.0.1` 밖으로 넓히거나, 로그인 없이 되는 주소를
+  늘리거나, 작업물 폴더 밖의 파일을 내주게 고치지 않는다. AI가 만든 페이지는 `sandbox` 헤더로 격리해 내준다.
+- 문서와 그림 틀(`assistant/web/page.html`)은 스크립트를 모두 막는다. AI가 쓴 내용이 그대로 들어가기 때문이다.
 - `.bat` 파일은 UTF-8, CRLF 줄바꿈이어야 한다(`.gitattributes`가 맞춰 준다). 괄호 블록 안에서 `echo`에 괄호를 쓰지 않는다.
