@@ -1,0 +1,131 @@
+"""설정 파일(config.json)과 .env 파일을 읽는다."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@dataclass
+class Config:
+    # 비서 이름이자 호출어. "자비스, 오늘 날씨 어때?" 처럼 부른다.
+    name: str = "루온"
+    # 음성 인식이 이름을 다르게 받아적는 경우를 대비한 추가 호출어.
+    wake_words: list[str] = field(default_factory=lambda: ["루온", "루 온", "luon", "ruon"])
+    # 이름과 발음이 한 군데만 다른 말(루원, 누온 등)도 이름으로 알아듣는다.
+    wake_fuzzy: bool = True
+    # 사용자를 부르는 호칭.
+    user_title: str = "주인님"
+    # 날씨 등을 물을 때 기본으로 쓰는 도시.
+    city: str = "서울"
+
+    # 두뇌 설정. main_brain이 "auto"면 키가 있는 AI 중 claude, gpt, gemini 순으로 고른다.
+    main_brain: str = "auto"
+    models: dict[str, str] = field(
+        default_factory=lambda: {
+            "claude": "claude-opus-5-6",
+            "gpt": "gpt-6.3-astra",
+            "gemini": "gemini-3.8-flash",
+        }
+    )
+    # 회의에서 각 AI가 맡는 관점.
+    roles: dict[str, str] = field(
+        default_factory=lambda: {
+            "claude": "논리의 빈틈과 위험을 따져 보는 신중한 검토자",
+            "gpt": "실행하기 쉬운 방법과 새로운 아이디어를 내는 실용적인 조언자",
+            "gemini": "사실과 수치가 맞는지 확인하는 꼼꼼한 조사자",
+        }
+    )
+    council_timeout: float = 45.0
+    # 아래 세 가지는 Claude가 두뇌일 때만 쓰인다.
+    effort: str = "low"  # low / medium / high — 낮을수록 대답이 빠르다.
+    use_fallback: bool = True
+    web_search: bool = True
+
+    # 귀(음성 인식) 설정. "google"은 가볍고 빠르지만 소리를 구글로 보낸다.
+    # "whisper"는 내 컴퓨터에서만 처리한다(pip install faster-whisper 필요).
+    stt_engine: str = "google"
+    whisper_model: str = "small"
+    # 답한 뒤 이 시간(초) 안에는 호출어 없이 이어서 말해도 듣는다.
+    follow_up_seconds: float = 8.0
+
+    # 입(음성 합성) 설정.
+    voice: str = "ko-KR-InJoonNeural"
+    voice_rate: str = "+6%"
+    voice_pitch: str = "-6Hz"
+
+    # 지금 듣고 있는지 알려 주는 장치들.
+    hud: bool = True  # 상태 창
+    hud_on_top: bool = True  # 상태 창을 다른 창 위에 항상 띄운다
+    sound_cues: bool = True  # 듣기 시작/끝을 알리는 소리
+    # 켜질 때 인사와 함께 시간·날씨를 알려 준다.
+    startup_briefing: bool = True
+
+    # 기억 설정.
+    max_turns: int = 40
+    recall_turns: int = 6
+
+    data_dir: str = "data"
+
+    @property
+    def data_path(self) -> Path:
+        path = Path(self.data_dir)
+        if not path.is_absolute():
+            path = ROOT / path
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def all_wake_words(self) -> list[str]:
+        words = [self.name, *self.wake_words]
+        seen: list[str] = []
+        for word in words:
+            word = word.strip().lower()
+            if word and word not in seen:
+                seen.append(word)
+        return seen
+
+
+def _apply(config: Config, path: Path) -> None:
+    if not path.exists():
+        return
+    raw = json.loads(path.read_text(encoding="utf-8-sig"))
+    known = {f.name for f in fields(Config)}
+    for key, value in raw.items():
+        if key not in known:
+            continue
+        current = getattr(config, key)
+        if isinstance(current, dict) and isinstance(value, dict):
+            current.update(value)  # 일부만 적어도 나머지는 기본값이 남는다.
+        else:
+            setattr(config, key, value)
+
+
+def load_config(path: Path | None = None) -> Config:
+    """config.json을 읽고, 그 옆에 config.local.json이 있으면 그 내용을 덮어씌운다.
+
+    config.json은 업데이트 때 새 버전으로 바뀌므로, 내가 바꾼 설정은 config.local.json에 적는다.
+    """
+    path = path or ROOT / "config.json"
+    config = Config()
+    _apply(config, path)
+    _apply(config, path.with_name("config.local.json"))
+    return config
+
+
+def load_env(path: Path | None = None) -> None:
+    """.env 파일의 KEY=VALUE 줄을 환경 변수로 올린다. 이미 있는 값은 건드리지 않는다."""
+    path = path or ROOT / ".env"
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip().strip('"').strip("'")
+        if key and value and key not in os.environ:
+            os.environ[key] = value

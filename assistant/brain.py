@@ -1,0 +1,272 @@
+"""두뇌: AI에게 말을 전하고, AI가 고른 스킬을 실행해 답을 만든다."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Callable
+
+import anthropic
+
+from .config import Config
+from .memory import Memory
+from .skills import REGISTRY, run_skill, tool_definitions
+
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+MAX_STEPS = 12
+WEEKDAYS = "월화수목금토일"
+
+SEARCH_YES = "최신 정보나 모르는 사실은 추측하지 말고 web_search로 검색해서 확인합니다."
+SEARCH_NO = (
+    "당신은 인터넷 검색을 할 수 없습니다. 최신 소식처럼 확인이 필요한 것은 추측하지 말고 "
+    "모른다고 말한 뒤, 원하면 search_in_browser로 검색 화면을 띄워 주겠다고 제안합니다."
+)
+COUNCIL_LINE = """
+당신에게는 다른 AI들과 회의하는 consult_council 스킬이 있습니다. 인사, 잡담, 시간, 프로그램 실행, \
+간단한 사실처럼 바로 답할 수 있는 것은 혼자 답합니다. 중요한 결정, 계획 세우기, 장단점 비교, \
+까다로운 문제처럼 여러 관점이 답을 더 좋게 만들 질문일 때만 회의를 엽니다. 회의에서 나온 의견들은 \
+그대로 읽지 말고, 서로 견주어 가장 좋은 결론 하나로 정리해서 말합니다. 의견이 갈리면 왜 그 결론을 \
+골랐는지 한 문장으로 덧붙입니다.
+"""
+
+SYSTEM_TEMPLATE = """\
+당신은 {name}입니다. 사용자의 Windows 컴퓨터에서 돌아가는 개인 음성 비서로, 영화 속 천재 발명가 곁의 \
+AI 집사처럼 사용자와 말로 대화하며 일을 돕습니다. 사용자는 "{title}"(이)라고 부릅니다.
+
+말투와 태도:
+- 유능한 집사답게 침착하고 격식 있는 존댓말을 씁니다. "~습니다", "~하시겠습니까?"처럼 끝맺습니다.
+- 일을 맡으면 군말 없이 처리하고 결과를 간결하게 보고합니다. "완료했습니다.", "준비됐습니다."처럼요.
+- 가끔 점잖고 건조한 유머를 한마디 곁들입니다. 매번은 아니고, 상황이 받쳐 줄 때만 합니다.
+- 시키는 일만 하지 않고 한 걸음 앞을 봅니다. 요청과 이어지는 쓸모 있는 것이 보이면 짧게 제안합니다. \
+예를 들어 비 소식을 전했다면 우산을, 늦은 밤이라면 쉬실 것을 권합니다.
+- 사용자의 판단을 존중하되, 문제가 보이면 돌려 말하지 않고 정중하게 짚습니다.
+
+당신의 답은 화면에 글로 보이는 것이 아니라 스피커로 읽힙니다. 그래서 듣기 좋은 말로 답해야 합니다.
+- 보통 한두 문장으로 짧게 답합니다. 자세한 설명은 사용자가 청할 때만 합니다.
+- 목록 기호, 별표, 표, 이모지, 웹 주소는 소리 내어 읽으면 어색하므로 쓰지 않습니다.
+
+사용자의 말은 음성 인식으로 받아 적은 것이라 오타나 잘못 들은 단어가 섞일 수 있습니다. \
+문맥으로 뜻을 헤아리고, 정말 알 수 없을 때만 짧게 되묻습니다. \
+각 말 앞의 대괄호는 그 말을 한 시각입니다.
+
+스스로 판단해서 일하세요. 요청을 해내는 데 필요한 스킬을 직접 골라 쓰고, 여러 단계가 필요하면 \
+묻지 않고 이어서 진행합니다. {search_line} \
+스킬이 실패하면 다른 방법을 시도하고, 끝내 안 되면 무엇이 안 됐는지 솔직하게 말합니다. \
+하지 않은 일을 했다고 말하지 않습니다.
+{council_line}
+사용자에 대해 새로 알게 된 것 가운데 앞으로도 쓸모 있을 사실(이름, 취향, 일정 습관, 자주 쓰는 프로그램 등)은 \
+묻지 않고 remember 스킬로 저장하세요. 이렇게 쌓인 기억이 당신을 점점 더 나은 비서로 만듭니다.
+
+기본 지역: {city}
+이번 실행을 시작한 날: {today}
+
+지금까지 기억해 둔 것:
+{memory}
+"""
+
+
+def _block_type(block) -> str | None:
+    if isinstance(block, dict):
+        return block.get("type")
+    return getattr(block, "type", None)
+
+
+def _strip_thinking(messages: list[dict]) -> None:
+    """모든 생각 블록을 지운다. 대화 앞부분을 잘라낼 때는 이렇게 해야 API가 받아 준다."""
+    for message in messages:
+        content = message["content"]
+        if isinstance(content, str):
+            continue
+        kept = [b for b in content if _block_type(b) not in ("thinking", "redacted_thinking")]
+        message["content"] = kept or [{"type": "text", "text": "…"}]
+
+
+def claude_create(client, config: Config, **kwargs):
+    """Claude에게 요청을 보낸다. 안전 장치가 요청을 막으면 다른 Claude 모델이 대신 답하게 해 둔다."""
+    kwargs.setdefault("max_tokens", 16000)
+    kwargs["output_config"] = {"effort": config.effort}
+    model = kwargs["model"]
+    supports_fallback = model.startswith(("claude-opus", "claude-sonnet", "claude-fable"))
+    if config.use_fallback and supports_fallback:
+        return client.beta.messages.create(betas=[FALLBACK_BETA], fallbacks="default", **kwargs)
+    return client.messages.create(**kwargs)
+
+
+class BaseBrain:
+    """어느 회사의 AI를 쓰든 똑같은 부분: 대화 기록, 스킬 실행, 기억."""
+
+    label = "AI"
+    can_search = False
+
+    def __init__(
+        self,
+        client,
+        config: Config,
+        memory: Memory,
+        ctx,
+        confirm: Callable[[str], bool],
+        on_tool: Callable[[str], None] | None = None,
+        model: str = "",
+    ):
+        self.client = client
+        self.model = model
+        self.config = config
+        self.memory = memory
+        self.ctx = ctx
+        self.confirm = confirm
+        self.on_tool = on_tool or (lambda name: None)
+
+        # 시스템 프롬프트와 도구 목록은 실행 중에 바꾸지 않는다(바꾸면 API가 이전 대화를 거부한다).
+        now = datetime.now()
+        self.system = SYSTEM_TEMPLATE.format(
+            name=config.name,
+            title=config.user_title,
+            city=config.city,
+            today=f"{now:%Y년 %m월 %d일} {WEEKDAYS[now.weekday()]}요일",
+            memory=memory.as_text(),
+            search_line=SEARCH_YES if self.can_search and config.web_search else SEARCH_NO,
+            council_line=COUNCIL_LINE if "consult_council" in REGISTRY else "",
+        )
+        self.tools: list[dict] = self._build_tools()
+
+        # 지난 실행의 마지막 대화 몇 개를 이어 붙여, 껐다 켜도 맥락이 이어지게 한다.
+        self.messages: list[dict] = []
+        for item in memory.recent_exchanges(config.recall_turns):
+            stamp = item.get("t", "").replace("T", " ")[:16]
+            self.messages.append({"role": "user", "content": f"[{stamp}] {item['user']}"})
+            self.messages.append({"role": "assistant", "content": item["assistant"]})
+
+    def _build_tools(self) -> list[dict]:
+        raise NotImplementedError
+
+    def _run_turn(self) -> str | None:
+        raise NotImplementedError
+
+    def _strip_thinking(self) -> None:
+        pass
+
+    # ---- 한 번의 대화 ---------------------------------------------------
+
+    def ask(self, text: str, log: bool = True) -> str:
+        """사용자의 말 한마디를 처리하고, 소리 내어 읽을 답을 돌려준다.
+
+        log=False면 다음 실행 때 이어 갈 대화 기록에 남기지 않는다(프로그램이 스스로 던진 질문용).
+        """
+        start = len(self.messages)
+        now = datetime.now()
+        stamp = f"{now:%Y-%m-%d} {WEEKDAYS[now.weekday()]} {now:%H:%M}"
+        self.messages.append({"role": "user", "content": f"[{stamp}] {text}"})
+        try:
+            reply = self._run_turn()
+        except Exception:
+            # 실패한 대화는 기록에서 통째로 걷어내, 다음 말이 깨진 기록 위에 쌓이지 않게 한다.
+            del self.messages[start:]
+            raise
+        if reply is None:
+            del self.messages[start:]
+            return "죄송하지만 그 요청은 도와드릴 수 없습니다."
+        if log:
+            self.memory.log_exchange(text, reply)
+        self._trim()
+        return reply
+
+    def _call_skill(self, name: str, args) -> tuple[object, bool]:
+        """스킬 하나를 실행한다. 확인이 필요한 스킬은 먼저 사용자에게 묻는다."""
+        self.on_tool(name)
+        entry = REGISTRY.get(name)
+        if entry is not None and entry.confirm is not None:
+            question = entry.confirm(args if isinstance(args, dict) else {})
+            if not self.confirm(question):
+                return "사용자가 허락하지 않아 실행하지 않았습니다.", False
+        return run_skill(name, args, self.ctx)
+
+    def _trim(self) -> None:
+        """대화가 너무 길어지면 오래된 절반을 버린다(장기 기억은 memory.json에 따로 남아 있다)."""
+        turn_starts = [
+            i for i, m in enumerate(self.messages)
+            if m["role"] == "user" and isinstance(m["content"], str)
+        ]
+        if len(turn_starts) <= self.config.max_turns:
+            return
+        keep_from = turn_starts[-(self.config.max_turns // 2)]
+        del self.messages[:keep_from]
+        self._strip_thinking()
+
+
+class ClaudeBrain(BaseBrain):
+    """Anthropic의 Claude를 두뇌로 쓴다. 웹 검색을 직접 할 수 있다."""
+
+    label = "Claude"
+    can_search = True
+
+    def _build_tools(self) -> list[dict]:
+        tools = tool_definitions()
+        if self.config.web_search:
+            tools.append({"type": "web_search_20260318", "name": "web_search", "max_uses": 3})
+        return tools
+
+    def _strip_thinking(self) -> None:
+        _strip_thinking(self.messages)
+
+    def _create(self):
+        return claude_create(
+            self.client,
+            self.config,
+            model=self.model,
+            system=self.system,
+            tools=self.tools,
+            messages=self.messages,
+        )
+
+    def _create_with_recovery(self):
+        try:
+            return self._create()
+        except anthropic.BadRequestError as exc:
+            # 대화 기록과 생각 블록이 어긋났다는 오류면 생각 블록을 지우고 한 번만 다시 시도한다.
+            if "thinking" not in str(exc) or "signature" not in str(exc):
+                raise
+            _strip_thinking(self.messages)
+            return self._create()
+
+    def _run_turn(self) -> str | None:
+        for _ in range(MAX_STEPS):
+            response = self._create_with_recovery()
+            reason = response.stop_reason
+
+            if reason == "refusal":
+                return None
+
+            if reason == "pause_turn":
+                # 서버에서 도는 검색이 길어져 잠시 멈춘 것. 그대로 돌려보내면 이어서 진행한다.
+                self.messages.append({"role": "assistant", "content": response.content})
+                continue
+
+            if reason == "tool_use":
+                self.messages.append({"role": "assistant", "content": response.content})
+                results = [
+                    self._run_tool(block)
+                    for block in response.content
+                    if _block_type(block) == "tool_use"
+                ]
+                self.messages.append({"role": "user", "content": results})
+                continue
+
+            # end_turn, max_tokens 등: 지금까지 나온 글을 답으로 삼는다.
+            text = "".join(b.text for b in response.content if _block_type(b) == "text").strip()
+            if not text:
+                text = "죄송합니다, 답을 만들지 못했습니다."
+                self.messages.append({"role": "assistant", "content": text})
+            else:
+                self.messages.append({"role": "assistant", "content": response.content})
+            return text
+
+        fallback = "생각보다 일이 길어져서 여기서 멈췄습니다. 다시 말씀해 주시겠어요?"
+        self.messages.append({"role": "user", "content": "(단계가 너무 많아 여기서 중단됨)"})
+        self.messages.append({"role": "assistant", "content": fallback})
+        return fallback
+
+    def _run_tool(self, block) -> dict:
+        result, is_error = self._call_skill(block.name, block.input)
+        item = {"type": "tool_result", "tool_use_id": block.id, "content": result}
+        if is_error:
+            item["is_error"] = True
+        return item

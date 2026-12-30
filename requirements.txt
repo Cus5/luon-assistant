@@ -1,0 +1,7 @@
+anthropic>=2.25
+openai
+edge-tts
+SpeechRecognition
+sounddevice
+numpy
+pillow
