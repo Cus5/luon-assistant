@@ -214,3 +214,13 @@ def test_empty_and_truncated_reviews_are_reported():
     client = NS(with_options=lambda **kw: NS(messages=NS(create=lambda **args: NS(stop_reason="max_tokens",content=[]))))
     with pytest.raises(ValueError):
         review_once(NS(label="Claude",model="fake",client=client), "목표")
+
+
+@pytest.mark.parametrize("text", ["1시간 후 날씨 알려줘", "30분 뒤에 도착하는 버스 알려줘"])
+def test_asking_about_a_later_time_goes_to_the_ai(text):
+    assert text_tool(text) is None
+
+
+@pytest.mark.parametrize("text", ["10분 뒤에 알려줘", "30분 뒤에 빨래 꺼내라고 알려줘", "7시간 뒤에 깨워줘"])
+def test_reminder_requests_are_still_timers(text):
+    assert text_tool(text)[0] == "set_timer"

@@ -73,6 +73,10 @@ MEDIA = {"다음 곡": "next", "이전 곡": "previous", "재생": "play_pause",
          "음소거": "mute", "볼륨 올려": "volume_up", "볼륨 내려": "volume_down"}
 
 
+# 알려 달라는 말 앞이 비었거나 "~라고"처럼 전할 말일 때만 타이머다. 그 밖에는 묻는 것이므로 AI에 넘긴다.
+REMIND = r"(?:(?:나한테|나를|나|다시|꼭|좀|한\s*번)\s*)*|.*(?:라고|다고|자고|하게|도록)(?:\s*(?:다시|꼭|좀))?"
+
+
 def text_tool(text):
     """Return a tool and its typed arguments, or None for an open-ended question."""
     # Questions must not mutate notes, memory, tasks, or desktop state.
@@ -118,7 +122,9 @@ def text_tool(text):
         return key, {arg: m[1].strip()}
     interval = r"((?:\d{1,8}\s*(?:시간|분|초)\s*){1,3})"
     if (m := re.fullmatch(interval + r"(?:뒤|후)에?\s*(.{0,60}?)(?:알려|깨워)\s*(?:줘|주세요)", t)):
-        return "set_timer", {"seconds": duration(m[1]), "label": m[2].strip() or "타이머"}
+        label = m[2].strip()
+        if flat.endswith(("깨워줘", "깨워주세요")) or re.fullmatch(REMIND, label):
+            return "set_timer", {"seconds": duration(m[1]), "label": label or "타이머"}
     if (m := re.fullmatch(r"(.{0,28}?)" + interval + r"(?:짜리\s*)?(?:타이머|알림)(?:\s*(?:줘|설정|맞춰|시작|해|주세요)){0,3}", t)):
         return "set_timer", {"seconds": duration(m[2]), "label": m[1].strip() or "타이머"}
     if (m := re.fullmatch(r"타이머\s+((?:\d+\s*(?:시간|분|초)\s*)+)", t)):
