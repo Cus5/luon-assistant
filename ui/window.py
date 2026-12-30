@@ -86,7 +86,7 @@ class Window:
         self.c.bind("<Motion>", self._hover)
         self.c.bind("<Leave>", self._unhover)
         self.c.bind("<MouseWheel>", lambda e: self.log.yview_scroll(-int(e.delta/120)*3, "units"))
-        root.bind("<Escape>", lambda _: self.go("home"))
+        root.bind("<Escape>", lambda _: self.s.hush() or self.go("home"))
         for key, func in (("m", self.mic), ("h", lambda: self.go("history")), ("t", lambda: self.go("timer")),
                           ("j", self.mini), ("n", lambda: self.go("notes")), ("l", lambda: self.go("chat"))):
             root.bind(f"<Control-{key}>", lambda _, fn=func: fn())

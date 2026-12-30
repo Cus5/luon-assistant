@@ -55,7 +55,7 @@ Claude는 키 대신 로그인으로도 쓸 수 있습니다: `ant auth login   
 
 - 창 아래 **마이크 막대**는 대기 중에도 움직입니다. 말해도 막대가 안 움직이면 마이크 문제입니다.
 - "루온" 하고 이름만 부르면 **"네, 듣고 있습니다."**라고 대답합니다.
-- 이름 없이 한 말은 창에 "넘김: …"으로 보입니다. 이름을 불렀는데 넘겼다면 거기 적힌 글자를 `wake_words`에 추가하세요.
+- 이름 없이 한 말은 창에 "넘김: …"으로 보입니다. 이름을 불렀는데 넘겼다면 거기 적힌 글자를 `wake_words`에 추가하세요. "론"처럼 한 글자짜리는 말의 맨 앞에 따로 나올 때만 이름으로 알아듣습니다.
 
 ### 할 수 있는 일
 
@@ -183,6 +183,8 @@ Claude는 키 대신 로그인으로도 쓸 수 있습니다: `ant auth login   
 | `sound_cues` | 듣기 시작/끝을 알리는 소리 |
 | `startup_briefing` | 켜질 때 인사와 함께 날씨를 알려 줄지 (AI를 한 번 부르므로 몇 초 걸립니다) |
 | `voice_rate`, `voice_pitch` | 말 빠르기와 목소리 높낮이. 예: `"+10%"`, `"-10Hz"` |
+| `manner` | 말투. `butler`(격식 있는 "~습니다") 또는 `casual`(편하게 이야기하는 "~해요") |
+| `barge_in` | 말하는 중 끼어들기. `wake`는 이름을 부르면 멈추고, `voice`는 말소리가 나면 바로 멈춥니다(헤드셋용). `off`는 끕니다 |
 | `user_title` | 비서가 나를 부르는 호칭 |
 | `city` | 날씨의 기본 지역 |
 | `main_brain` | `auto`(Claude → GPT → Gemini 순), 또는 `claude` / `gpt` / `gemini` |
@@ -190,7 +192,13 @@ Claude는 키 대신 로그인으로도 쓸 수 있습니다: `ant auth login   
 | `effort` | Claude의 생각 깊이. `low`가 가장 빠르고 `high`가 가장 신중합니다 |
 | `stt_engine` | `google`(빠름, 소리가 구글로 전송됨) 또는 `whisper`(내 PC에서만 처리) |
 | `voice` | 목소리. 남성 `ko-KR-InJoonNeural`, 여성 `ko-KR-SunHiNeural` |
+| `tts_engine` | `edge`(키 없이 쓰는 기본 음성) 또는 `gemini`(더 사람 같은 음성. 아래 설명 참고) |
+| `gemini_voice`, `voice_style`, `tts_model` | Gemini 음성의 목소리 이름(예: `Leda`), 말하기 지시, 모델 이름 |
 | `remote`, `remote_port` | 휴대폰 창구를 열지, 몇 번 포트로 열지 (기본 8765) |
+
+`tts_engine`을 `gemini`로 하면 `.env`의 `GEMINI_API_KEY`로 Gemini 음성을 씁니다. 읽을 글이 Google로 전송되고,
+첫 소리가 나오기까지 3초쯤 걸립니다. 무료 등급 키는 하루에 쓸 수 있는 횟수가 아주 적어서(2026년 12월 기준 모델당 하루 10번)
+한도를 넘으면 자동으로 기본 음성으로 말합니다. 제대로 쓰려면 Google AI Studio에서 결제를 연결해야 합니다.
 
 `whisper`를 쓰려면 이 폴더에서 `.venv\Scripts\python.exe -m pip install faster-whisper`를 한 번 실행합니다.
 

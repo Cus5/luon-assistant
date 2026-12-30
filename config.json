@@ -1,6 +1,6 @@
 {
   "name": "루온",
-  "wake_words": ["루온", "루 온", "luon", "ruon"],
+  "wake_words": ["루온", "루 온", "luon", "ruon", "론"],
   "wake_fuzzy": true,
   "user_title": "주인님",
   "city": "서울",

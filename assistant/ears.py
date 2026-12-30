@@ -220,24 +220,30 @@ def sounds_like(word: str, wake_word: str, cutoff: float = 0.75) -> bool:
     return SequenceMatcher(None, to_jamo(word), to_jamo(wake_word)).ratio() >= cutoff
 
 
-def split_fuzzy(text: str, wake_words: list[str]) -> tuple[bool, str]:
-    """첫 낱말이 호출어와 발음이 비슷한지 본다."""
+def split_first_word(text: str) -> tuple[set, str]:
+    """첫 낱말(조사 "아/야"를 뗀 꼴 포함)과 그 뒤의 말을 돌려준다."""
     words = text.split()
     if not words:
-        return False, text.strip()
+        return set(), text.strip()
     first = words[0].strip(" ,.!?~").lower()
     candidates = {first}
     if len(first) > 1 and first[-1] in "아야":
         candidates.add(first[:-1])  # "루원아"
-    if any(sounds_like(c, w) for c in candidates for w in wake_words):
-        return True, " ".join(words[1:]).strip(" ,.!?~")
+    return candidates, " ".join(words[1:]).strip(" ,.!?~")
+
+
+def split_fuzzy(text: str, wake_words: list[str]) -> tuple[bool, str]:
+    """첫 낱말이 호출어와 발음이 비슷한지 본다. 한 글자짜리 호출어는 비슷한 말이 너무 많아 빼고 본다."""
+    candidates, rest = split_first_word(text)
+    if any(sounds_like(c, w) for c in candidates for w in wake_words if len(w) > 1):
+        return True, rest
     return False, text.strip()
 
 
 def split_wake_word(text: str, wake_words: list[str], fuzzy: bool = True) -> tuple[bool, str]:
     """글에서 호출어를 찾는다. (호출어가 있었는지, 호출어를 뺀 나머지 말)을 돌려준다."""
     lowered = text.lower()
-    for word in sorted(wake_words, key=len, reverse=True):
+    for word in sorted((w for w in wake_words if len(w) > 1), key=len, reverse=True):
         index = lowered.find(word)
         if index == -1:
             continue
@@ -256,6 +262,11 @@ def split_wake_word(text: str, wake_words: list[str], fuzzy: bool = True) -> tup
         if not rest and before:
             # "오늘 날씨 어때 자비스" 처럼 호출어가 뒤에 온 경우.
             rest = before
+        return True, rest
+    # 한 글자짜리 호출어("론")는 "물론", "결론"처럼 다른 낱말 속에 흔히 들어 있다.
+    # 그래서 말의 맨 앞에 따로 떨어져 있을 때만 이름으로 본다.
+    candidates, rest = split_first_word(text)
+    if any(len(w) == 1 and w in candidates for w in wake_words):
         return True, rest
     if fuzzy:
         return split_fuzzy(text, wake_words)

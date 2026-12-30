@@ -10,6 +10,10 @@ from pathlib import Path
 import main
 from assistant.ears import Ears, Transcriber, split_wake_word
 from assistant.skills import run_skill
+try:
+    from assistant.bargein import speak
+except ImportError:  # an older assistant package without barge-in
+    speak = None
 from local_brain import LocalBrain, OfflineVoice, build_local
 from reflection import Reflection
 
@@ -38,6 +42,7 @@ class Session:
         self.events = queue.SimpleQueue()
         self.requests = queue.Queue(maxsize=1)
         self.stop = threading.Event()
+        self.hushed = threading.Event()
         self.decision = queue.Queue(maxsize=1)
         self.state, self.provider = "starting", ""
         self.level, self.until = 0., 0.
@@ -74,7 +79,7 @@ class Session:
         self.state = "confirm"
         self.events.put(("confirm", question))
         if self.sound and self.voice:
-            self.voice.say(question)
+            self._speak(question, listen=False)
         while not self.stop.is_set():
             try:
                 result = self.decision.get(timeout=.2)
@@ -134,17 +139,43 @@ class Session:
         if self.cues and self.sound:
             self.cues.play(name)
 
+    def hush(self):
+        """Stop the sentence being spoken. Returns whether there was one."""
+        speaking = self.state == "speaking"
+        if speaking:
+            self.hushed.set()
+        return speaking
+
+    def _speak(self, text, listen=True):
+        """Speak until done, or until the user calls out, types a request, mutes or presses stop."""
+        if speak is None:
+            return self.voice.say(text)
+        self.hushed.clear()
+        return speak(
+            self.voice, text, self.ears if listen and self.mic else None,
+            mode=getattr(self.config, "barge_in", "off"), wake_words=self.wake_words,
+            fuzzy=getattr(self.config, "wake_fuzzy", True),
+            should_stop=lambda: (self.hushed.is_set() or self.stop.is_set() or not self.sound
+                                 or (listen and not self.requests.empty())),
+        )
+
     def _say(self, text, kind="assistant"):
         if self.stop.is_set():
             return
         self.events.put((kind, text))
+        heard = None
         if self.sound and self.voice:
             self.state = "speaking"
-            self.voice.say(text)
+            heard = self._speak(text)
         if self.ears:
             self.ears.flush()
         if self.mic:
             self.until = time.monotonic() + self.config.follow_up_seconds
+        if heard is not None:
+            # The user cut in while the assistant was speaking.
+            self._cue("wake")
+            if heard and self.requests.empty():
+                self.requests.put_nowait(heard)
 
     def _ask(self, text, briefing=False):
         if not briefing:
