@@ -193,7 +193,7 @@ class Stage:
             if more:
                 lines.append((more, 24, MID if head else color, 22 if head else 48, False))
         else:
-            quiet = state in ("standby", "keyboard")
+            quiet = state in ("standby", "keyboard", "speaking")  # the opening briefing stays up while it is read out
             lines.append((main, 52, HI, 48, True))
             lines.append((self.greeting if self.greeting and quiet else sub, 24, MID, 22, False))
         self.clipped = False
@@ -204,7 +204,7 @@ class Stage:
         x += S(46) if self.s.mic else 0
         if answer:
             x = c.bbox(self.st(x, y, main, 18, ACCENT, "w", True))[2] + S(16)
-        quiet_greeting = not answer and self.greeting and state in ("standby", "keyboard")
+        quiet_greeting = not answer and self.greeting and state in ("standby", "keyboard", "speaking")
         note = notice or ("전체 내용은 Ctrl+L" if self.clipped else sub if answer or quiet_greeting
                           else "" if self.s.mic else "마이크가 꺼져 있어요")
         if note:
