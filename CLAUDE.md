@@ -48,6 +48,7 @@ Windows에서 도는 개인 음성 비서. 이름("루온")을 부르면 듣고,
 - `assistant/remote.py` — 휴대폰 창구(기본 `127.0.0.1:8765`). 비밀번호 로그인, 요청 처리, 작업물 파일 내주기.
 - `assistant/smartthings.py` — 스마트싱스 REST API 클라이언트(기기 목록, 명령 보내기, 장면 실행). 토큰은 `.env`의 `SMARTTHINGS_TOKEN`.
 - `skills/home.py` — 집 안 기기 조종 스킬(`control_device`, `list_devices`, `run_home_scene`, `unlock_door`).
+- `check_home.py` / `스마트홈-확인.bat` — 스마트싱스 연결이 되는지(토큰·유료·기기 목록) 더블클릭으로 확인하는 작은 도구. 비밀번호는 띄우지 않는다.
 - `skills/maker.py` — 3D 모델, 보고서, 그림, 웹페이지, 프로그램을 만드는 스킬. `skills/learning.py` — 스스로 스킬을 만들어 설치하는 스킬.
 - `assistant/memory.py` — 장기 기억(`data/memory.json`)과 지난 대화(`data/history.jsonl`).
 - `skills/*.py` — `@skill`로 등록하는 능력들. 파일을 추가하면 자동으로 불러온다. 루온이 스스로 만든 것은 `data/skills/*.py`에 쌓인다.

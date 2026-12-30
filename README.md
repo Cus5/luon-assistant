@@ -130,7 +130,9 @@ Claude는 키 대신 로그인으로도 쓸 수 있습니다: `ant auth login   
    스마트싱스 앱에 함께 추가해 두면 루온이 조종할 수 있습니다.)
 2. [account.smartthings.com/tokens](https://account.smartthings.com/tokens)에서 토큰을 하나 만듭니다.
    기기(Devices)와 장면(Scenes)의 **보기·실행 권한**을 켜서 만드세요.
-3. 그 토큰을 `.env` 파일의 `SMARTTHINGS_TOKEN=` 뒤에 붙여넣고 저장한 뒤, 루온을 다시 켭니다.
+3. 그 토큰을 `.env` 파일의 `SMARTTHINGS_TOKEN=` 뒤에 붙여넣고 저장합니다.
+4. `스마트홈-확인.bat`을 더블클릭하면 연결이 됐는지 바로 확인됩니다. 토큰이 되는지, 유료 플랜이 필요한지,
+   조종할 수 있는 기기와 모드 이름을 보여 줍니다. 잘 되면 `실행.bat`으로 루온을 켜고 말로 시켜 보세요.
 
 알아 둘 점:
 
