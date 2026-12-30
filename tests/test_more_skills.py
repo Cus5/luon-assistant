@@ -214,3 +214,200 @@ def test_prompt_tells_the_brain_about_the_new_abilities(tmp_path):
         assert word in system
     names = {tool["name"] for tool in tool_definitions()}
     assert {"find_files", "read_file", "tidy_folder", "trash_files", "set_volume", "control_window", "type_text", "make_slides"} <= names
+
+
+# ---- 미리캔버스 디자인으로 만들기 -------------------------------------------
+
+
+def make_design(path):
+    """미리캔버스에서 내려받은 것처럼 생긴 디자인: 빈 장 위에 자유롭게 놓인 글 상자, 그림, 묶음, 배경색."""
+    from PIL import Image
+    from pptx import Presentation
+    from pptx.dml.color import RGBColor
+    from pptx.util import Inches, Pt
+
+    deck = Presentation()
+    picture = io.BytesIO()
+    Image.new("RGB", (40, 30), "#c08040").save(picture, "PNG")
+
+    def box(slide, text, size, top):
+        shape = slide.shapes.add_textbox(Inches(1), Inches(top), Inches(6), Inches(1))
+        run = shape.text_frame.paragraphs[0].add_run()
+        run.text, run.font.size, run.font.bold = text, Pt(size), True
+        run.font.color.rgb = RGBColor(0x80, 0x40, 0x10)
+        return shape
+
+    cover = deck.slides.add_slide(deck.slide_layouts[6])
+    cover.background.fill.solid()
+    cover.background.fill.fore_color.rgb = RGBColor(0xF5, 0xE6, 0xD0)
+    picture.seek(0)
+    cover.shapes.add_picture(picture, Inches(7), Inches(1), Inches(2))
+    box(cover, "제목을 입력하세요", 54, 2)
+    box(cover, "부제목 · 발표자", 18, 4)
+
+    body = deck.slides.add_slide(deck.slide_layouts[6])
+    picture.seek(0)
+    body.shapes.add_picture(picture, Inches(7), Inches(4), Inches(2))
+    box(body, "01", 40, 0.5)
+    box(body, "소제목", 32, 1.5)
+    two = box(body, "첫째 줄 예시", 16, 3)
+    line = two.text_frame.add_paragraph().add_run()
+    line.text, line.font.size = "둘째 줄 예시", Pt(16)
+    body.shapes.add_group_shape([box(body, "묶음 안의 글", 12, 5)])
+    deck.save(str(path))
+
+
+@pytest.fixture
+def design(pc, monkeypatch):
+    pytest.importorskip("pptx")
+    from assistant import works
+
+    monkeypatch.setattr(slides, "design_folders", lambda: [pc.down, pc.user / "Desktop"])
+    monkeypatch.setattr(works, "open_path", lambda path: None)
+    path = pc.down / "베이지 심플 카페 소개.pptx"
+    make_design(path)
+    return path
+
+
+def test_design_is_found_by_name_or_as_the_latest_download(pc, design):
+    old = pc.down / "예전 디자인.pptx"
+    make_design(old)
+    os.utime(old, (time.time() - 86400,) * 2)
+    (pc.down / "~$베이지 심플 카페 소개.pptx").write_bytes(b"lock")  # 파워포인트가 열어 둔 흔적은 무시한다
+    assert slides.find_design("") == design
+    assert slides.find_design("예전") == old
+    assert slides.find_design(str(old)) == old
+    assert slides.find_design("없는 디자인") is None
+
+
+def test_design_outline_numbers_every_text_box(pc, design):
+    outline = run(pc, "read_slide_design")
+    assert "모두 2장" in outline and "1장 (글 상자 2개, 그림 1개)" in outline
+    assert "[1] (54pt, 9자) 제목을 입력하세요" in outline
+    assert "[3] (16pt, 17자) 첫째 줄 예시 / 둘째 줄 예시" in outline and "[4] (12pt, 7자) 묶음 안의 글" in outline
+    design.unlink()
+    assert "찾지 못했습니다" in run(pc, "read_slide_design") and "open_slide_designs" in run(pc, "read_slide_design")
+
+
+def test_fill_design_keeps_the_look_and_swaps_the_words(pc, design):
+    import pptx
+
+    pages = [
+        {"design_slide": 1, "texts": {"1": "카페 창업 제안", "2": "2027년 1월"}},
+        {"design_slide": 2, "texts": {"1": "01", "2": "문제", "3": "줄이 길다\n메뉴를 모른다\n음식이 남는다", "4": ""}, "notes": "설문 이야기"},
+        {"design_slide": 2, "texts": {"1": "02", "2": "해결책", "3": "미리 주문", "4": "", "9": "없는 상자"}},
+    ]
+    answer = run(pc, "fill_slide_design", title="카페 창업", design=str(design), pages=pages)
+    assert "3장을 저장했습니다" in answer and "[9]번 글 상자가 없어" in answer
+    made = pptx.Presentation(str(pc.ctx.config.data_path / "works" / "카페-창업" / "slides.pptx"))
+    assert len(made.slides) == 3  # 디자인의 원래 장들은 남지 않는다
+    texts = [[shape.text_frame.text for shape in slides.text_boxes(slide)] for slide in made.slides]
+    assert texts == [["카페 창업 제안", "2027년 1월"], ["01", "문제", "줄이 길다\n메뉴를 모른다\n음식이 남는다"], ["02", "해결책", "미리 주문"]]
+    assert "입력하세요" not in str(texts) and "예시" not in str(texts)
+    title = slides.text_boxes(made.slides[0])[0].text_frame.paragraphs[0].runs[0]
+    assert title.font.size.pt == 54 and title.font.bold and str(title.font.color.rgb) == "804010"  # 글 모양은 디자인 그대로
+    third = slides.text_boxes(made.slides[1])[2].text_frame.paragraphs[2].runs[0]
+    assert third.font.size.pt == 16  # 늘어난 줄도 같은 모양
+    for slide in made.slides:  # 그림과 배경이 따라온다
+        pictures = [shape for shape in slide.shapes if shape.shape_type == 13]
+        assert len(pictures) == 1 and len(pictures[0].image.blob) > 50
+    assert str(made.slides[0].background.fill.fore_color.rgb) == "F5E6D0"
+    assert made.slides[1].notes_slide.notes_text_frame.text == "설문 이야기"
+
+    assert "2까지 고를 수 있습니다" in run(pc, "fill_slide_design", title="x", design=str(design), pages=[{"design_slide": 5, "texts": {}}])
+    long = run(pc, "fill_slide_design", title="긴 글", design=str(design), pages=[{"design_slide": 1, "texts": {"1": "가" * 80, "2": "나"}}])
+    assert "넘칠 수 있습니다" in long
+
+
+def test_open_slide_designs_goes_to_miricanvas(pc, monkeypatch):
+    opened = []
+    monkeypatch.setattr(slides.webbrowser, "open", opened.append)
+    run(pc, "open_slide_designs", keyword="카페 창업")
+    run(pc, "open_slide_designs")
+    assert opened == ["https://www.miricanvas.com/ko/template/presentation/%EC%B9%B4%ED%8E%98",
+                      "https://www.miricanvas.com/ko/template/presentation"]
+
+
+# ---- 컴퓨터 상태, 클립보드, 화면 저장, 알람, 루틴 ----------------------------
+
+system = sys.modules["jarvis_skill_system"]
+
+
+def test_pc_status_is_described_in_plain_words(pc, monkeypatch):
+    status = {"cpu": 37.5, "memory": (11.2, 31.9), "battery": (64, False), "disks": [("C:", 20, 476), ("D:", 800, 931)]}
+    text = system.describe_status(status)
+    assert "프로세서 사용률 37.5퍼센트" in text and "31.9GB 중 11.2GB" in text
+    assert "배터리 64퍼센트, 충전기 연결 안 됨" in text
+    assert "C: 드라이브 476GB 중 20GB 남음 (거의 가득 참)" in text and "D: 드라이브 931GB 중 800GB 남음" in text.splitlines()[-1]
+    assert "배터리 없음" in system.describe_status({**status, "battery": None})
+    monkeypatch.setattr(system, "IS_WINDOWS", True)
+    monkeypatch.setattr(system, "measure", lambda: status)
+    assert run(pc, "pc_status") == text
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows에서만 잰다")
+def test_pc_status_measures_this_computer():
+    status = system.measure()
+    assert 0 <= status["cpu"] <= 100 and 0 < status["memory"][0] <= status["memory"][1]
+    assert status["disks"] and all(0 <= free <= whole for _, free, whole in status["disks"])
+
+
+def test_clipboard_skills(pc, monkeypatch):
+    held = {"text": "Hello, world"}
+    monkeypatch.setattr(system, "IS_WINDOWS", True)
+    monkeypatch.setattr(system, "clipboard_text", lambda: held["text"])
+    monkeypatch.setattr(system, "set_clipboard_text", lambda text: held.update(text=text))
+    assert run(pc, "read_clipboard") == "Hello, world"
+    assert "6자를 클립보드에" in run(pc, "copy_to_clipboard", text="안녕, 세상")
+    assert held["text"] == "안녕, 세상"
+    held["text"] = "가" * 9000
+    assert "1000자는 생략" in run(pc, "read_clipboard")
+    held["text"] = ""
+    assert "글이 없습니다" in run(pc, "read_clipboard")
+
+
+def test_screenshot_is_saved_as_a_picture(pc, monkeypatch):
+    from PIL import Image, ImageGrab
+
+    monkeypatch.setattr(system, "pictures_folder", lambda: pc.user / "Pictures")
+    monkeypatch.setattr(ImageGrab, "grab", lambda: Image.new("RGB", (64, 36), "navy"))
+    assert "숙제 화면.png" in run(pc, "save_screenshot", name="숙제: 화면")
+    assert "숙제 화면 (2).png" in run(pc, "save_screenshot", name="숙제: 화면")
+    assert Image.open(pc.user / "Pictures" / "루온 화면" / "숙제 화면.png").size == (64, 36)
+
+    def locked():
+        raise OSError("screen grab failed")
+
+    monkeypatch.setattr(ImageGrab, "grab", locked)
+    assert "캡처하지 못했습니다" in run(pc, "save_screenshot")
+
+
+def test_alarm_is_set_for_the_next_time_the_clock_shows_it(pc):
+    from datetime import datetime
+
+    now = datetime(2026, 12, 30, 20, 0, 0)
+    assert system.seconds_until("20:30", now)[0] == 1800
+    seconds, target = system.seconds_until("07:30", now)  # 오늘은 지났으니 내일
+    assert seconds == 11.5 * 3600 and target.day == 31
+    assert system.seconds_until("7", now)[1].hour == 7
+    answer = run(pc, "set_alarm", time="23:59", label="약")
+    assert "'약' 알람을 맞췄습니다" in answer and "끄면" in answer
+    assert [label for _, label, _ in pc.ctx.timers.list()] == ["약"]
+    assert "24시간제" in run(pc, "set_alarm", time="일곱 시")
+    for timer_id, _, _ in pc.ctx.timers.list():
+        pc.ctx.timers.cancel(timer_id)
+
+
+def test_routines_are_saved_run_changed_and_deleted(pc):
+    assert "저장된 루틴이 없습니다" in run(pc, "list_routines")
+    steps = ["유튜브 창을 닫는다", "소리를 20으로 맞춘다", "25분 타이머를 맞춘다"]
+    assert "저장했습니다" in run(pc, "save_routine", name="공부 모드", steps=steps)
+    told = run(pc, "run_routine", name="공부모드")  # 띄어쓰기가 달라도 찾는다
+    assert "지금 차례로 실행하세요" in told and "2. 소리를 20으로 맞춘다" in told
+    assert "고쳤습니다" in run(pc, "save_routine", name="공부 모드", steps=["소리를 끈다"])
+    assert run(pc, "list_routines") == "- 공부 모드: 소리를 끈다"
+    missing = run(pc, "run_routine", name="퇴근")
+    assert "'퇴근'라는 루틴은 없습니다" in missing and "공부 모드" in missing
+    assert "지웠습니다" in run(pc, "delete_routine", name="공부 모드")
+    assert "없습니다" in run(pc, "delete_routine", name="공부 모드")
+    assert "하나 이상" in run(pc, "save_routine", name="빈 것", steps=[])
