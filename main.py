@@ -36,6 +36,25 @@ AI를 쓰기 위한 키가 하나도 없습니다.
 """
 
 
+# 프로그램이 정해 두고 하는 말. 설정의 말투(manner)를 따른다.
+LINES = {
+    "butler": {
+        "listening": "네, 듣고 있습니다.",
+        "bye": "알겠습니다. 필요하시면 언제든 불러 주십시오.",
+        "council": "다른 AI들과 상의해 보겠습니다.",
+    },
+    "casual": {
+        "listening": "네, 듣고 있어요.",
+        "bye": "네, 필요하면 언제든 불러 주세요.",
+        "council": "다른 AI들이랑 상의해 볼게요.",
+    },
+}
+
+
+def line(config, key: str) -> str:
+    return LINES.get(config.manner, LINES["butler"])[key]
+
+
 def squash(text: str) -> str:
     """띄어쓰기와 문장 부호를 없애 비교하기 쉽게 만든다."""
     return re.sub(r"[\s.,!?~]", "", text)
@@ -99,6 +118,7 @@ class VoiceChat:
         self.awake_until = 0.0
         self.was_awake = False
         self.speech_lock = threading.Lock()
+        self.interrupted = ""  # 루온이 말하는 중에 끼어들어 한 말. 다음에 들을 때 먼저 돌려준다.
         ears.on_frame = self._on_frame
         ears.on_transcribing = lambda: board.set_state("recognizing")
 
@@ -110,13 +130,21 @@ class VoiceChat:
         print(f"{self.config.name}> {text}")
         self.board.reply = text
         self.board.set_state("speaking")
+        from assistant.bargein import speak
+
         with self.speech_lock:
-            self.voice.say(text)
+            heard = speak(
+                self.voice, text, self.ears,
+                mode=self.config.barge_in, wake_words=self.wake_words, fuzzy=self.config.wake_fuzzy,
+            )
         # 방금 한 말이 마이크로 다시 들어온 것을 버리고, 잠시 동안은 이름을 안 불러도 듣는다.
         self.ears.flush()
         self.awake_until = time.time() + self.config.follow_up_seconds
         self.was_awake = True
         self.board.set_state("awake")
+        if heard is not None:  # 말하는 중에 사용자가 끼어들었다
+            self.sounds.play("wake")
+            self.interrupted = heard
 
     def thinking(self) -> None:
         self.board.set_state("thinking")
@@ -124,6 +152,11 @@ class VoiceChat:
     def listen(self) -> str | None:
         """호출어로 시작한 말(또는 대화가 이어지는 중의 말)을 돌려준다."""
         while True:
+            if self.interrupted:
+                rest, self.interrupted = self.interrupted, ""
+                print(f"\n나> {rest}")
+                self.board.heard = rest
+                return rest
             self._announce_timers()
             awake = time.time() < self.awake_until
             if self.was_awake and not awake and not self.ears.detector.speaking:
@@ -144,7 +177,7 @@ class VoiceChat:
             if called and not rest:
                 self.board.heard = heard
                 self.sounds.play("wake")
-                self.say("네, 듣고 있습니다.")
+                self.say(line(self.config, "listening"))
                 continue
             if called or awake:
                 self.sounds.play("wake" if called else "heard")
@@ -169,7 +202,8 @@ class VoiceChat:
         deadline = time.time() + 10
         while time.time() < deadline:
             try:
-                heard = self.ears.listen(timeout=1.0)
+                # 질문이 끝나기 전에 끼어들어 답했으면 그 말을 답으로 받는다.
+                heard, self.interrupted = self.interrupted or self.ears.listen(timeout=1.0), ""
             except ConnectionError:
                 return False
             if heard:
@@ -184,7 +218,7 @@ class VoiceChat:
         print(f"  · {name} 사용 중…")
         if name == "consult_council":
             # 회의는 시간이 걸리므로, 기다리는 동안 무슨 일을 하는지 말해 준다.
-            threading.Thread(target=self._say_aside, args=("다른 AI들과 상의해 보겠습니다.",), daemon=True).start()
+            threading.Thread(target=self._say_aside, args=(line(self.config, "council"),), daemon=True).start()
 
     def _say_aside(self, text: str) -> None:
         with self.speech_lock:
@@ -224,7 +258,7 @@ def build(config, text_mode: bool, mute: bool):
     from assistant.context import Context
     from assistant.memory import Memory
     from assistant.skills import load_skills
-    from assistant.voice import IS_WINDOWS, Voice
+    from assistant.voice import IS_WINDOWS, make_voice as build_voice
 
     providers = council_module.available_providers()
     if not providers:
@@ -254,7 +288,7 @@ def build(config, text_mode: bool, mute: bool):
     from assistant.sounds import Sounds
 
     board = Board()
-    make_voice = lambda: Voice(config.voice, config.voice_rate, config.voice_pitch)  # noqa: E731
+    make_voice = lambda: build_voice(config)  # noqa: E731
     voice = None if mute or not IS_WINDOWS else make_voice()
     if text_mode:
         chat = Console(config, voice)
@@ -325,7 +359,7 @@ def run(chat, brain, ctx, config, text_mode: bool) -> None:
         if not text:
             continue
         if squash(text) in EXIT_WORDS:
-            chat.say("알겠습니다. 필요하시면 언제든 불러 주십시오.")
+            chat.say(line(config, "bye"))
             return
         chat.thinking()
         try:

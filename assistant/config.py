@@ -53,10 +53,20 @@ class Config:
     # 답한 뒤 이 시간(초) 안에는 호출어 없이 이어서 말해도 듣는다.
     follow_up_seconds: float = 8.0
 
-    # 입(음성 합성) 설정.
+    # 입(음성 합성) 설정. tts_engine이 "edge"면 키 없이 쓰는 기본 음성(아래 voice 세 줄)으로 말한다.
+    # "gemini"면 GEMINI_API_KEY로 더 사람 같은 목소리를 내고, 안 될 때만 기본 음성으로 대신한다.
+    tts_engine: str = "edge"
     voice: str = "ko-KR-InJoonNeural"
     voice_rate: str = "+6%"
     voice_pitch: str = "-6Hz"
+    gemini_voice: str = "Leda"
+    tts_model: str = "gemini-3.8-flash-tts"
+    # Gemini 음성에게 주는 말하기 지시. 빠르기와 분위기를 말로 적는다.
+    voice_style: str = "casual, warm, natural conversational Korean, like chatting with someone you know well, slightly brisk pace"
+    # 말투. "butler"는 격식 있는 집사("~습니다"), "casual"은 편하게 이야기하는 말투("~해요").
+    manner: str = "butler"
+    # 말하는 중 끼어들기. "wake"는 이름을 부르면 멈추고, "voice"는 말소리가 나면 바로 멈춘다(헤드셋용). "off"는 끈다.
+    barge_in: str = "wake"
 
     # 지금 듣고 있는지 알려 주는 장치들.
     hud: bool = True  # 상태 창
