@@ -19,7 +19,7 @@ class Config:
     # 이름과 발음이 한 군데만 다른 말(루원, 누온 등)도 이름으로 알아듣는다.
     wake_fuzzy: bool = True
     # 사용자를 부르는 호칭.
-    user_title: str = "주인님"
+    user_title: str = "윤성님"
     # 날씨 등을 물을 때 기본으로 쓰는 도시.
     city: str = "서울"
 
