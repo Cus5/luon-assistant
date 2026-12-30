@@ -3,255 +3,732 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#03070d">
 <title>{{TITLE}}</title>
 <style>
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #04101c; color: #cfefff; overflow: hidden;
-    font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; }
-  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
-  .panel { position: fixed; background: rgba(6, 24, 40, .72); border: 1px solid rgba(53, 224, 255, .35);
-    border-radius: 10px; padding: 10px 14px; backdrop-filter: blur(4px); }
-  #info { top: 12px; left: 12px; max-width: min(70vw, 420px); }
-  #info h1 { margin: 0 0 4px; font-size: 17px; color: #35e0ff; font-weight: 600; overflow-wrap: anywhere; }
-  #info p { margin: 2px 0 0; font-size: 13px; color: #9fc6da; }
-  #parts { top: 12px; right: 12px; max-height: 45vh; overflow: auto; font-size: 13px; }
-  #parts label { display: flex; align-items: center; gap: 7px; padding: 3px 0; cursor: pointer; }
-  #parts i { width: 11px; height: 11px; border-radius: 3px; flex: none; }
-  #bar { left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 8px; flex-wrap: wrap;
-    justify-content: center; max-width: 96vw; }
-  button, a.button { font: inherit; font-size: 13px; color: #cfefff; background: rgba(53, 224, 255, .08);
-    border: 1px solid rgba(53, 224, 255, .4); border-radius: 7px; padding: 7px 12px; cursor: pointer;
-    text-decoration: none; white-space: nowrap; }
-  button.on { background: rgba(53, 224, 255, .3); color: #fff; }
-  #error { top: 50%; left: 50%; transform: translate(-50%, -50%); display: none; text-align: center; }
+  :root { --line: rgba(80, 215, 255, .32); --glass: rgba(7, 20, 33, .66); --cyan: #4fdcff; --text: #d9eefa; --dim: #7fa3b8; }
+  html, body { margin: 0; height: 100%; background: #03070d; color: var(--text); overflow: hidden;
+    font-family: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .glass { position: fixed; background: var(--glass); border: 1px solid var(--line); border-radius: 14px;
+    backdrop-filter: blur(14px) saturate(1.3); -webkit-backdrop-filter: blur(14px) saturate(1.3);
+    box-shadow: 0 10px 40px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .06); }
+
+  /* 화면 네 귀의 꺾쇠: 설계 화면의 틀 */
+  .corner { position: fixed; width: 26px; height: 26px; border: 2px solid rgba(80, 215, 255, .55); pointer-events: none; }
+  .corner.a { top: 8px; left: 8px; border-right: 0; border-bottom: 0; border-top-left-radius: 8px; }
+  .corner.b { top: 8px; right: 8px; border-left: 0; border-bottom: 0; border-top-right-radius: 8px; }
+  .corner.c { bottom: 8px; left: 8px; border-right: 0; border-top: 0; border-bottom-left-radius: 8px; }
+  .corner.d { bottom: 8px; right: 8px; border-left: 0; border-top: 0; border-bottom-right-radius: 8px; }
+
+  #info { top: 22px; left: 22px; padding: 14px 18px 14px; max-width: min(72vw, 440px); }
+  #info .tag { font-size: 10.5px; letter-spacing: 3.5px; color: var(--cyan); display: flex; align-items: center; gap: 8px; }
+  #info .tag::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--cyan);
+    box-shadow: 0 0 10px var(--cyan); animation: pulse 2.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  #info h1 { margin: 7px 0 10px; font-size: 21px; font-weight: 700; color: #fff; overflow-wrap: anywhere; line-height: 1.25; }
+  .stats { display: flex; gap: 18px; flex-wrap: wrap; }
+  .stats div { font-size: 11px; color: var(--dim); }
+  .stats b { display: block; font-size: 15px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; margin-top: 1px; }
+  .stats small { font-size: 11px; color: var(--dim); font-weight: 400; }
+
+  #parts { top: 22px; right: 22px; width: 232px; max-height: min(58vh, 460px); display: flex; flex-direction: column; overflow: hidden; }
+  #parts header { padding: 11px 14px 9px; font-size: 11px; letter-spacing: 2px; color: var(--dim); display: flex;
+    justify-content: space-between; border-bottom: 1px solid rgba(80, 215, 255, .16); }
+  #partList { overflow-y: auto; padding: 5px; scrollbar-width: thin; scrollbar-color: rgba(80, 215, 255, .3) transparent; }
+  .part { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 9px; border: 0; border-radius: 9px;
+    background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+  .part:hover { background: rgba(80, 215, 255, .1); }
+  .part i { width: 14px; height: 14px; border-radius: 4px; flex: none; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
+  .part span { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .part small { display: block; font-size: 10.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .part.off { opacity: .38; }
+  .part.off i { background: none !important; }
+
+  #dock { left: 14px; right: 14px; margin: 0 auto; width: fit-content; bottom: calc(18px + env(safe-area-inset-bottom));
+    padding: 8px 10px; display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center; justify-content: center; }
+  .group { display: flex; gap: 4px; align-items: center; }
+  .group + .group { padding-left: 12px; border-left: 1px solid rgba(80, 215, 255, .18); }
+  button, a.button { font: inherit; font-size: 12.5px; color: var(--text); background: rgba(80, 215, 255, .07);
+    border: 1px solid transparent; border-radius: 9px; padding: 7px 11px; cursor: pointer; text-decoration: none;
+    white-space: nowrap; transition: background .15s, border-color .15s, color .15s; }
+  button:hover, a.button:hover { background: rgba(80, 215, 255, .18); }
+  button.on { background: rgba(80, 215, 255, .26); border-color: rgba(80, 215, 255, .7); color: #fff;
+    box-shadow: 0 0 14px rgba(80, 215, 255, .22); }
+  a.button.get { background: linear-gradient(180deg, #58e0ff, #23b6e6); color: #02121c; font-weight: 700; }
+  .seg { display: flex; background: rgba(0, 0, 0, .3); border-radius: 10px; padding: 2px; }
+  .seg button { background: none; }
+  label.slide { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 96px; height: 4px; border-radius: 2px;
+    background: rgba(80, 215, 255, .22); outline: none; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 15px; height: 15px; border-radius: 50%;
+    background: var(--cyan); box-shadow: 0 0 10px rgba(80, 215, 255, .8); cursor: pointer; }
+  input[type=range]::-moz-range-thumb { width: 15px; height: 15px; border: 0; border-radius: 50%; background: var(--cyan); }
+
+  .dim { position: fixed; transform: translate(-50%, -50%); padding: 3px 8px; border-radius: 6px; font-size: 12px;
+    font-variant-numeric: tabular-nums; color: #02121c; background: var(--cyan); font-weight: 700; pointer-events: none;
+    white-space: nowrap; box-shadow: 0 2px 10px rgba(0, 0, 0, .5); }
+  #hint { position: fixed; left: 0; right: 0; bottom: calc(92px + env(safe-area-inset-bottom)); text-align: center;
+    font-size: 12px; color: var(--dim); pointer-events: none; transition: opacity .8s; text-shadow: 0 1px 6px #000; }
+  #error { top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 20px 26px; display: none; text-align: center; line-height: 1.7; }
+  #partsToggle { display: none; }
+  [hidden] { display: none !important; }
+
+  @media (max-width: 760px) {
+    #info { top: 14px; left: 14px; right: 14px; max-width: none; padding: 11px 14px; }
+    #info h1 { font-size: 18px; margin: 5px 0 8px; }
+    #parts { top: auto; right: 14px; left: 14px; width: auto; bottom: calc(150px + env(safe-area-inset-bottom)); max-height: 38vh; }
+    #parts.closed { display: none; }
+    #partsToggle { display: inline-block; }
+    #dock { gap: 8px; padding: 9px; bottom: calc(14px + env(safe-area-inset-bottom)); width: auto; }
+    .group + .group { padding-left: 0; border-left: 0; }
+    input[type=range] { width: 84px; }
+    .corner { display: none; }
+  }
 </style>
 </head>
 <body>
 <canvas id="view"></canvas>
-<div id="info" class="panel"><h1 id="title"></h1><p id="size"></p><p id="grid"></p></div>
-<div id="parts" class="panel"></div>
-<div id="bar" class="panel">
-  <button id="spin" class="on">자동 회전</button>
-  <button id="xray">투시</button>
-  <button id="reset">처음 시점</button>
-  <a class="button" href="model.stl" download>3D 프린터용 STL</a>
-  <a class="button" href="model.obj" download>편집용 OBJ</a>
-</div>
-<div id="error" class="panel">이 브라우저에서는 3D 화면을 그릴 수 없습니다.<br>크롬이나 엣지로 열어 주세요.</div>
+<i class="corner a"></i><i class="corner b"></i><i class="corner c"></i><i class="corner d"></i>
+
+<section id="info" class="glass">
+  <div class="tag">3D 설계</div>
+  <h1 id="title"></h1>
+  <div class="stats">
+    <div>가로 × 세로 × 높이<b id="size"></b></div>
+    <div>부피<b id="volume"></b></div>
+    <div>부품<b id="count"></b></div>
+  </div>
+</section>
+
+<section id="parts" class="glass closed">
+  <header><span>부품</span><span id="shown"></span></header>
+  <div id="partList"></div>
+</section>
+
+<nav id="dock" class="glass">
+  <div class="group seg">
+    <button id="modeReal" class="on">실물</button>
+    <button id="modeHolo">홀로그램</button>
+  </div>
+  <div class="group">
+    <button data-view="home" class="on">입체</button>
+    <button data-view="front">앞</button>
+    <button data-view="side">옆</button>
+    <button data-view="top">위</button>
+  </div>
+  <div class="group">
+    <label class="slide">분해<input id="explode" type="range" min="0" max="1" step="0.01" value="0"></label>
+    <label class="slide">단면<input id="cut" type="range" min="0" max="1" step="0.01" value="0"></label>
+  </div>
+  <div class="group">
+    <button id="spin" class="on">회전</button>
+    <button id="dims">치수</button>
+    <button id="partsToggle">부품</button>
+  </div>
+  <div class="group">
+    <a class="button get" href="model.stl" download>3D 프린터용 STL</a>
+    <a class="button" href="model.obj" download>편집용 OBJ</a>
+  </div>
+</nav>
+
+<div id="hint">끌어서 돌리기 · 휠이나 두 손가락으로 확대</div>
+<div id="dimX" class="dim" hidden></div><div id="dimY" class="dim" hidden></div><div id="dimZ" class="dim" hidden></div>
+<div id="error" class="glass">이 브라우저에서는 3D 화면을 그릴 수 없습니다.<br>크롬이나 엣지로 열어 주세요.</div>
+
 <script type="application/json" id="data">{{DATA}}</script>
 <script>
 "use strict";
 const data = JSON.parse(document.getElementById("data").textContent);
-const canvas = document.getElementById("view");
-const gl = canvas.getContext("webgl2", { antialias: true });
+const $ = (id) => document.getElementById(id);
+const canvas = $("view");
+const gl = canvas.getContext("webgl2", { antialias: true, alpha: false });
 
-document.getElementById("title").textContent = data.title;
-const [sx, sy, sz] = data.size_mm;
-document.getElementById("size").textContent = `가로 ${sx} × 세로 ${sy} × 높이 ${sz} mm`;
+const fmt = (v) => (Math.round(v * 10) / 10).toString();
+$("title").textContent = data.title;
+$("size").innerHTML = data.size_mm.map(fmt).join(" × ") + " <small>mm</small>";
+$("volume").innerHTML = (data.volume_cm3 === undefined ? "–" : fmt(data.volume_cm3)) + " <small>cm³</small>";
+$("count").innerHTML = data.parts.length + " <small>개</small>";
 
-// ---- 장면의 크기와 눈금 -------------------------------------------------
-let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-for (const part of data.parts) {
-  for (let i = 0; i < part.positions.length; i += 3) {
-    for (let k = 0; k < 3; k++) {
-      lo[k] = Math.min(lo[k], part.positions[i + k]);
-      hi[k] = Math.max(hi[k], part.positions[i + k]);
-    }
-  }
-}
-const center = lo.map((v, k) => (v + hi[k]) / 2);
-const radius = Math.max(1, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2);
-let cell = Math.pow(10, Math.floor(Math.log10(radius / 4)));
-if (radius / cell > 20) cell *= 5; else if (radius / cell > 8) cell *= 2;
-document.getElementById("grid").textContent = `바닥 눈금 한 칸 = ${cell >= 1 ? cell : cell.toFixed(2)} mm`;
+// 재질마다 빛을 받는 방식이 다르다: [금속성, 거칠기, 불투명도]
+const MATERIALS = {
+  plastic: { label: "플라스틱", metal: 0, rough: 0.36, alpha: 1 },
+  matte: { label: "무광", metal: 0, rough: 0.8, alpha: 1 },
+  metal: { label: "금속", metal: 1, rough: 0.3, alpha: 1 },
+  rubber: { label: "고무", metal: 0, rough: 0.95, alpha: 1 },
+  glass: { label: "유리", metal: 0, rough: 0.06, alpha: 0.34 },
+};
 
-// ---- 행렬 ---------------------------------------------------------------
+// ---- 벡터와 행렬 --------------------------------------------------------
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const scale = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = (a) => { const n = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / n, a[1] / n, a[2] / n]; };
+
 function perspective(fov, aspect, near, far) {
   const f = 1 / Math.tan(fov / 2), d = 1 / (near - far);
   return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * d, -1, 0, 0, 2 * far * near * d, 0];
 }
-function lookAt(eye, at) {
-  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  const unit = (a) => { const n = Math.hypot(...a) || 1; return a.map((v) => v / n); };
-  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  const z = unit(sub(eye, at)), x = unit(cross([0, 0, 1], z)), y = cross(z, x);
+function ortho(half, near, far) {
+  return [1 / half, 0, 0, 0, 0, 1 / half, 0, 0, 0, 0, -2 / (far - near), 0, 0, 0, -(far + near) / (far - near), 1];
+}
+function lookAt(eye, at, up) {
+  const z = unit(sub(eye, at)), x = unit(cross(up, z)), y = cross(z, x);
   return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1];
 }
 function multiply(a, b) {
-  const out = new Array(16);
+  const out = new Float32Array(16);
   for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
     out[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
   }
   return out;
 }
+function project(m, p) {
+  const w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
+  return [(m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12]) / w, (m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]) / w, w];
+}
 
-// ---- 그리기 준비 --------------------------------------------------------
-function program(vertex, fragment) {
+// ---- 장면의 크기 --------------------------------------------------------
+let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+for (const part of data.parts) {
+  part.lo = [Infinity, Infinity, Infinity]; part.hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < part.positions.length; i += 3) for (let k = 0; k < 3; k++) {
+    const v = part.positions[i + k];
+    if (v < part.lo[k]) part.lo[k] = v;
+    if (v > part.hi[k]) part.hi[k] = v;
+  }
+  for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], part.lo[k]); hi[k] = Math.max(hi[k], part.hi[k]); }
+}
+const center = lo.map((v, k) => (v + hi[k]) / 2);
+const radius = Math.max(1, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2);
+const floorZ = lo[2];
+let cell = Math.pow(10, Math.floor(Math.log10(radius / 3)));
+if (radius / cell > 16) cell *= 5; else if (radius / cell > 7) cell *= 2;
+
+// ---- 셰이더 -------------------------------------------------------------
+const HEAD = "#version 300 es\nprecision highp float;\nprecision highp sampler2DShadow;\n";
+const CLIP = `uniform vec3 clipAxis; uniform float clipAt; uniform float reveal;
+bool hidden(vec3 q){ return dot(q, clipAxis) > clipAt || q.z > reveal; }`;
+const SHADOW = `uniform sampler2DShadow shadowMap; uniform float shadowOn;
+float shadow(vec4 ls, float spread){
+  if (shadowOn < 0.5) return 1.0;
+  vec3 c = ls.xyz / ls.w * 0.5 + 0.5;
+  if (c.x < 0.0 || c.x > 1.0 || c.y < 0.0 || c.y > 1.0 || c.z > 1.0) return 1.0;
+  float sum = 0.0;
+  for (int x = -2; x <= 2; x++) for (int y = -2; y <= 2; y++)
+    sum += texture(shadowMap, vec3(c.xy + vec2(x, y) * spread / 2048.0, c.z - 0.0022));
+  return sum / 25.0;
+}`;
+// 주변 환경: 위는 밝은 하늘빛, 아래는 어두운 바닥, 그리고 큰 조명판 두 개. 반짝이는 재질에 비친다.
+const ENV = `uniform vec3 L;
+vec3 env(vec3 d, float rough){
+  vec3 c = mix(vec3(0.018, 0.028, 0.04), vec3(0.42, 0.56, 0.7), smoothstep(-0.25, 1.0, d.z));
+  c += vec3(1.0, 0.97, 0.92) * smoothstep(0.86 - rough * 0.5, 0.99, dot(d, L)) * 2.6;
+  c += vec3(0.35, 0.8, 1.0) * smoothstep(0.8 - rough * 0.5, 0.98, dot(d, normalize(vec3(-L.x, -L.y, 0.35)))) * 0.9;
+  c += vec3(0.5, 0.75, 0.9) * (1.0 - smoothstep(0.0, 0.12 + rough * 0.3, abs(d.z))) * 0.22;
+  return c;
+}
+vec3 tone(vec3 c){ c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14); return pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)); }`;
+
+const MESH_VS = HEAD + `in vec3 p; in vec3 n;
+uniform mat4 vp; uniform mat4 lightVp; uniform vec3 offset; uniform float mirror; uniform float floorZ;
+out vec3 w; out vec3 wn; out vec3 orig; out vec4 ls;
+void main(){
+  vec3 q = p + offset; vec3 nn = n; orig = q;
+  if (mirror > 0.5) { q.z = 2.0 * floorZ - q.z; nn.z = -nn.z; }
+  w = q; wn = nn; ls = lightVp * vec4(orig, 1.0);
+  gl_Position = vp * vec4(q, 1.0);
+}`;
+const MESH_FS = HEAD + CLIP + SHADOW + ENV + `in vec3 w; in vec3 wn; in vec3 orig; in vec4 ls;
+uniform vec3 color; uniform vec3 eye; uniform float metal; uniform float rough; uniform float alpha;
+uniform float mirror; uniform float floorZ; uniform float size; uniform float holo; uniform float time; uniform float cutting;
+out vec4 o;
+void main(){
+  if (hidden(orig)) discard;
+  vec3 N = normalize(wn), V = normalize(eye - w);
+  bool back = gl_FrontFacing == (mirror > 0.5);
+  float band = smoothstep(size * 0.05, 0.0, reveal - orig.z);  // 아래에서부터 만들어지는 경계의 빛
+
+  if (holo > 0.5) {
+    if (dot(N, V) < 0.0) N = -N;
+    float rim = pow(1.0 - max(dot(N, V), 0.0), 2.2);
+    float scan = 0.5 + 0.5 * sin(orig.z / size * 150.0 - time * 3.5);
+    vec3 tint = mix(vec3(0.16, 0.78, 1.0), pow(color, vec3(2.2)) * 1.5 + 0.05, 0.4);
+    o = vec4(tint * (0.07 + rim * 0.95 + scan * 0.05) + vec3(0.6, 0.95, 1.0) * band, 1.0);
+    return;
+  }
+
+  vec3 base = pow(color, vec3(2.2));
+  if (back && alpha > 0.99) {
+    // 단면으로 잘려 드러난 속: 같은 색으로 평평하게 칠하고 빗금을 넣는다.
+    float hatch = step(0.5, fract((orig.x + orig.y) / size * 14.0));
+    vec3 c = cutting > 0.5 ? mix(base, vec3(0.2, 0.75, 0.95), 0.35) * (0.5 + 0.3 * hatch) + 0.03 : base * 0.3;
+    o = vec4(tone(c), 1.0);
+    return;
+  }
+  if (back) N = -N;
+
+  float lit = shadow(ls, 1.3);
+  float NL = max(dot(N, L), 0.0), NV = max(dot(N, V), 0.001);
+  vec3 H = normalize(L + V);
+  float a = max(rough * rough, 0.02);
+  float power = 2.0 / (a * a) - 2.0;
+  float spec = pow(max(dot(N, H), 0.0), power) * (power + 2.0) / 8.0;
+  vec3 F0 = mix(vec3(0.04), base, metal);
+  vec3 F = F0 + (1.0 - F0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);
+  vec3 diffuse = base * (1.0 - metal);
+  vec3 key = vec3(1.0, 0.96, 0.9) * 2.4;
+
+  vec3 sky = mix(vec3(0.05, 0.07, 0.1), vec3(0.5, 0.62, 0.75), N.z * 0.5 + 0.5);
+  // 바닥에 가까울수록, 아래를 향할수록 주변 빛이 덜 든다.
+  float ground = mix(0.55, 1.0, smoothstep(0.0, size * 0.35, orig.z - floorZ + size * 0.1 * (N.z + 1.0)));
+  vec3 c = diffuse * sky * 0.85 * ground;
+  c += (diffuse * NL + F * spec * NL * (1.0 - rough * 0.6)) * key * lit;
+  c += diffuse * vec3(0.25, 0.5, 0.7) * max(dot(N, normalize(vec3(-L.x, -L.y, 0.25))), 0.0) * 0.55;
+  vec3 R = reflect(-V, N);
+  float fres = pow(1.0 - NV, 5.0);
+  c += env(R, rough) * mix(F0, vec3(1.0), fres * (1.0 - rough)) * mix(0.4, 1.0, metal) * (1.0 - rough * 0.75) * mix(0.5, 1.0, lit) * ground;
+  c += vec3(0.3, 0.9, 1.0) * band * 3.0;
+
+  float outAlpha = alpha < 0.99 ? clamp(alpha + fres * 0.6 + spec * 0.2, 0.0, 1.0) : 1.0;
+  if (mirror > 0.5) outAlpha *= 0.3 * exp(-(floorZ - w.z) / (size * 0.22));
+  o = vec4(tone(c), outAlpha);
+}`;
+
+const DEPTH_VS = HEAD + `in vec3 p; uniform mat4 lightVp; uniform vec3 offset; out vec3 orig;
+void main(){ orig = p + offset; gl_Position = lightVp * vec4(orig, 1.0); }`;
+const DEPTH_FS = HEAD + CLIP + "in vec3 orig; void main(){ if (hidden(orig)) discard; }";
+
+const LINE_VS = HEAD + `in vec3 p; uniform mat4 vp; uniform vec3 offset; out vec3 orig;
+void main(){ orig = p + offset; gl_Position = vp * vec4(orig, 1.0); }`;
+const LINE_FS = HEAD + CLIP + "in vec3 orig; uniform vec4 color; out vec4 o; void main(){ if (hidden(orig)) discard; o = color; }";
+
+const FLOOR_VS = HEAD + `in vec3 p; uniform mat4 vp; uniform mat4 lightVp; out vec3 w; out vec4 ls;
+void main(){ w = p; ls = lightVp * vec4(p, 1.0); gl_Position = vp * vec4(p, 1.0); }`;
+const FLOOR_FS = HEAD + SHADOW + `in vec3 w; in vec4 ls;
+uniform vec2 middle; uniform float size; uniform float cell; uniform float holo; uniform float time;
+out vec4 o;
+float grid(vec2 g){ vec2 a = abs(fract(g - 0.5) - 0.5) / fwidth(g); return 1.0 - min(min(a.x, a.y), 1.0); }
+void main(){
+  float d = length(w.xy - middle) / size;
+  float fade = smoothstep(6.5, 0.6, d);
+  float thin = grid(w.xy / cell), bold = grid(w.xy / (cell * 5.0));
+  vec3 lines = vec3(0.25, 0.8, 1.0) * (thin * 0.1 + bold * 0.24);
+  if (holo > 0.5) {
+    float ring = smoothstep(0.05, 0.0, abs(d - fract(time * 0.22) * 3.2)) * 0.35;
+    o = vec4((lines * 1.9 + vec3(0.2, 0.8, 1.0) * ring) * fade, 1.0);
+    return;
+  }
+  float lit = shadow(ls, 2.6);
+  // 물건 바로 아래에서 가장 밝고 멀어질수록 어두워지는 바닥. 그림자가 그 위에 떨어진다.
+  vec3 c = mix(vec3(0.075, 0.115, 0.155), vec3(0.016, 0.026, 0.04), smoothstep(0.0, 3.2, d));
+  c *= 0.3 + 0.7 * lit;
+  c += lines * (0.45 + 0.55 * lit);
+  o = vec4(c, fade * 0.84);
+}`;
+
+const BACK_VS = HEAD + "in vec3 p; out vec2 uv; void main(){ uv = p.xy; gl_Position = vec4(p.xy, 0.999, 1.0); }";
+const BACK_FS = HEAD + `in vec2 uv; uniform float holo; uniform float aspect; out vec4 o;
+void main(){
+  float d = length(vec2(uv.x * max(aspect, 1.0), uv.y / min(aspect, 1.0) + 0.12));
+  vec3 c = mix(vec3(0.07, 0.125, 0.18), vec3(0.008, 0.016, 0.028), smoothstep(0.0, 1.35, d));
+  if (holo > 0.5) c = mix(vec3(0.02, 0.07, 0.11), vec3(0.004, 0.01, 0.02), smoothstep(0.0, 1.2, d));
+  o = vec4(c, 1.0);
+}`;
+
+function program(vs, fs) {
   const make = (type, source) => {
     const shader = gl.createShader(type);
-    gl.shaderSource(shader, "#version 300 es\nprecision highp float;\n" + source);
+    gl.shaderSource(shader, source);
     gl.compileShader(shader);
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
     return shader;
   };
   const p = gl.createProgram();
-  gl.attachShader(p, make(gl.VERTEX_SHADER, vertex));
-  gl.attachShader(p, make(gl.FRAGMENT_SHADER, fragment));
+  gl.attachShader(p, make(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, make(gl.FRAGMENT_SHADER, fs));
   gl.bindAttribLocation(p, 0, "p");
+  gl.bindAttribLocation(p, 1, "n");
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const cache = {};
+  p.at = (name) => cache[name] || (cache[name] = gl.getUniformLocation(p, name));
   return p;
 }
-const VERTEX = "in vec3 p; uniform mat4 vp; out vec3 w; void main(){ w = p; gl_Position = vp * vec4(p, 1.0); }";
-// 면의 방향을 화면에서 직접 계산해 평평하게 칠한다. 가장자리로 갈수록 푸른 빛이 돈다.
-const FACE = `in vec3 w; uniform vec3 color; uniform vec3 eye; uniform float alpha; out vec4 o;
-void main(){
-  vec3 n = normalize(cross(dFdx(w), dFdy(w)));
-  vec3 v = normalize(eye - w);
-  if (dot(n, v) < 0.0) n = -n;
-  float lit = max(dot(n, normalize(v + vec3(0.35, 0.25, 0.7))), 0.0);
-  float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-  o = vec4(color * (0.22 + 0.78 * lit) + vec3(0.2, 0.85, 1.0) * rim * 0.45, alpha);
-}`;
-const LINE = "uniform vec4 color; out vec4 o; void main(){ o = color; }";
 
-let faceProgram, lineProgram, meshes = [], gridMesh;
-function buffer(target, array) {
-  const b = gl.createBuffer();
-  gl.bindBuffer(target, b);
-  gl.bufferData(target, array, gl.STATIC_DRAW);
-  return b;
+// ---- 도형 준비 ----------------------------------------------------------
+function attribute(index, array) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, array, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(index);
+  gl.vertexAttribPointer(index, 3, gl.FLOAT, false, 0, 0);
 }
-function vertexArray(positions, indices) {
-  const vao = gl.createVertexArray();
-  gl.bindVertexArray(vao);
-  buffer(gl.ARRAY_BUFFER, positions);
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-  if (indices) buffer(gl.ELEMENT_ARRAY_BUFFER, indices);
-  gl.bindVertexArray(null);
-  return vao;
+
+// 면이 완만하게 이어지는 곳은 매끈하게, 꺾이는 곳은 각지게 보이도록 꼭짓점마다 빛 받는 방향을 정한다.
+function smoothMesh(positions, indices, creaseDegrees) {
+  const faces = indices.length / 3, vertices = positions.length / 3;
+  const weighted = new Float32Array(faces * 3), flat = new Float32Array(faces * 3);
+  for (let f = 0; f < faces; f++) {
+    const a = indices[f * 3] * 3, b = indices[f * 3 + 1] * 3, c = indices[f * 3 + 2] * 3;
+    const ux = positions[b] - positions[a], uy = positions[b + 1] - positions[a + 1], uz = positions[b + 2] - positions[a + 2];
+    const vx = positions[c] - positions[a], vy = positions[c + 1] - positions[a + 1], vz = positions[c + 2] - positions[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, len = Math.hypot(nx, ny, nz) || 1;
+    weighted.set([nx, ny, nz], f * 3);
+    flat.set([nx / len, ny / len, nz / len], f * 3);
+  }
+  const start = new Uint32Array(vertices + 1);
+  for (let i = 0; i < indices.length; i++) start[indices[i] + 1]++;
+  for (let v = 0; v < vertices; v++) start[v + 1] += start[v];
+  const fill = start.slice(0, vertices), around = new Uint32Array(indices.length);
+  for (let i = 0; i < indices.length; i++) around[fill[indices[i]]++] = (i / 3) | 0;
+
+  const limit = Math.cos(creaseDegrees * Math.PI / 180);
+  const outP = new Float32Array(faces * 9), outN = new Float32Array(faces * 9);
+  for (let f = 0; f < faces; f++) {
+    const fx = flat[f * 3], fy = flat[f * 3 + 1], fz = flat[f * 3 + 2];
+    for (let k = 0; k < 3; k++) {
+      const v = indices[f * 3 + k];
+      let nx = 0, ny = 0, nz = 0;
+      for (let j = start[v]; j < start[v + 1]; j++) {
+        const g = around[j] * 3;
+        if (fx * flat[g] + fy * flat[g + 1] + fz * flat[g + 2] >= limit) { nx += weighted[g]; ny += weighted[g + 1]; nz += weighted[g + 2]; }
+      }
+      const len = Math.hypot(nx, ny, nz) || 1, at = f * 9 + k * 3;
+      outP[at] = positions[v * 3]; outP[at + 1] = positions[v * 3 + 1]; outP[at + 2] = positions[v * 3 + 2];
+      outN[at] = nx / len; outN[at + 1] = ny / len; outN[at + 2] = nz / len;
+    }
+  }
+  return { positions: outP, normals: outN, count: faces * 3 };
 }
-function hexColor(hex) {
-  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
-}
+
+const hexColor = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+let meshProgram, depthProgram, lineProgram, floorProgram, backProgram;
+let meshes = [], floorMesh, backMesh, boxMesh, shadowBuffer, shadowTexture;
+const SHADOW_SIZE = 2048;
+
 function setup() {
-  faceProgram = program(VERTEX, FACE);
-  lineProgram = program(VERTEX, LINE);
-  const list = document.getElementById("parts");
+  meshProgram = program(MESH_VS, MESH_FS);
+  depthProgram = program(DEPTH_VS, DEPTH_FS);
+  lineProgram = program(LINE_VS, LINE_FS);
+  floorProgram = program(FLOOR_VS, FLOOR_FS);
+  backProgram = program(BACK_VS, BACK_FS);
+
   for (const part of data.parts) {
-    const positions = new Float32Array(part.positions);
-    const mesh = {
-      color: hexColor(part.color), visible: true,
-      faces: vertexArray(positions, new Uint32Array(part.indices)), faceCount: part.indices.length,
-      edges: vertexArray(positions, new Uint32Array(part.edges)), edgeCount: part.edges.length,
-    };
-    meshes.push(mesh);
-    const label = document.createElement("label"), box = document.createElement("input"), dot = document.createElement("i");
-    box.type = "checkbox"; box.checked = true;
-    box.onchange = () => { mesh.visible = box.checked; dirty = true; };
-    dot.style.background = part.color;
-    label.append(box, dot, part.name);
-    list.append(label);
+    const smooth = smoothMesh(part.positions, part.indices, 38);
+    const faces = gl.createVertexArray();
+    gl.bindVertexArray(faces);
+    attribute(0, smooth.positions);
+    attribute(1, smooth.normals);
+    const edges = gl.createVertexArray();
+    gl.bindVertexArray(edges);
+    attribute(0, new Float32Array(part.positions));
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(part.edges), gl.STATIC_DRAW);
+    const middle = part.lo.map((v, k) => (v + part.hi[k]) / 2);
+    const away = sub(middle, center);
+    meshes.push({
+      part, faces, edges, count: smooth.count, edgeCount: part.edges.length, visible: true,
+      color: hexColor(part.color), material: MATERIALS[part.material] || MATERIALS.plastic,
+      // 분해할 때 움직일 방향: 전체의 가운데에서 멀어지는 쪽. 바닥 아래로는 내려가지 않는다.
+      away: [away[0], away[1], Math.max(away[2], 0)], offset: [0, 0, 0],
+    });
   }
-  if (data.parts.length < 2) list.style.display = "none";
-  const lines = [], count = Math.ceil(radius * 1.6 / cell), span = count * cell;
-  const ox = Math.round(center[0] / cell) * cell, oy = Math.round(center[1] / cell) * cell;
-  for (let i = -count; i <= count; i++) {
-    lines.push(ox + i * cell, oy - span, lo[2], ox + i * cell, oy + span, lo[2]);
-    lines.push(ox - span, oy + i * cell, lo[2], ox + span, oy + i * cell, lo[2]);
-  }
-  gridMesh = { vao: vertexArray(new Float32Array(lines)), count: lines.length / 3 };
-}
-
-// ---- 시점 ---------------------------------------------------------------
-const home = { yaw: -0.9, pitch: 0.45, distance: radius * 3.1 };
-let view = { ...home }, spin = true, xray = false, dirty = true;
-
-function draw() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const width = Math.floor(canvas.clientWidth * dpr), height = Math.floor(canvas.clientHeight * dpr);
-  if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
-  gl.viewport(0, 0, width, height);
-  gl.clearColor(0.016, 0.063, 0.11, 1);
-  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  // 세로로 긴 화면(휴대폰)에서는 양옆이 잘리지 않게 그만큼 물러나서 본다.
-  const distance = view.distance * Math.max(1, 1.1 * height / width);
-  const eye = [
-    center[0] + distance * Math.cos(view.pitch) * Math.cos(view.yaw),
-    center[1] + distance * Math.cos(view.pitch) * Math.sin(view.yaw),
-    center[2] + distance * Math.sin(view.pitch),
-  ];
-  const vp = new Float32Array(multiply(
-    perspective(0.7, width / height, distance / 200, distance + radius * 12), lookAt(eye, center)));
-
-  gl.enable(gl.DEPTH_TEST);
-  gl.depthFunc(gl.LEQUAL);
-  gl.enable(gl.BLEND);
-  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-
-  gl.useProgram(lineProgram);
-  gl.uniformMatrix4fv(gl.getUniformLocation(lineProgram, "vp"), false, vp);
-  gl.uniform4f(gl.getUniformLocation(lineProgram, "color"), 0.2, 0.85, 1.0, 0.16);
-  gl.bindVertexArray(gridMesh.vao);
-  gl.drawArrays(gl.LINES, 0, gridMesh.count);
-
-  gl.useProgram(faceProgram);
-  gl.uniformMatrix4fv(gl.getUniformLocation(faceProgram, "vp"), false, vp);
-  gl.uniform3fv(gl.getUniformLocation(faceProgram, "eye"), eye);
-  gl.uniform1f(gl.getUniformLocation(faceProgram, "alpha"), xray ? 0.16 : 1.0);
-  gl.enable(gl.POLYGON_OFFSET_FILL);
-  gl.polygonOffset(1, 1);
-  if (xray) { gl.depthMask(false); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); }
-  for (const mesh of meshes) {
-    if (!mesh.visible) continue;
-    gl.uniform3fv(gl.getUniformLocation(faceProgram, "color"), mesh.color);
-    gl.bindVertexArray(mesh.faces);
-    gl.drawElements(gl.TRIANGLES, mesh.faceCount, gl.UNSIGNED_INT, 0);
-  }
-  gl.disable(gl.POLYGON_OFFSET_FILL);
-
-  gl.useProgram(lineProgram);
-  if (xray) gl.disable(gl.DEPTH_TEST);
-  for (const mesh of meshes) {
-    if (!mesh.visible) continue;
-    const c = mesh.color.map((v) => Math.min(1, v * 0.5 + 0.55));
-    gl.uniform4f(gl.getUniformLocation(lineProgram, "color"), c[0], c[1], c[2], xray ? 0.75 : 0.9);
-    gl.bindVertexArray(mesh.edges);
-    gl.drawElements(gl.LINES, mesh.edgeCount, gl.UNSIGNED_INT, 0);
-  }
-  gl.depthMask(true);
   gl.bindVertexArray(null);
+
+  const flat = (points) => { const vao = gl.createVertexArray(); gl.bindVertexArray(vao); attribute(0, new Float32Array(points)); return vao; };
+  const s = radius * 8;
+  floorMesh = flat([center[0] - s, center[1] - s, floorZ, center[0] + s, center[1] - s, floorZ, center[0] + s, center[1] + s, floorZ,
+    center[0] - s, center[1] - s, floorZ, center[0] + s, center[1] + s, floorZ, center[0] - s, center[1] + s, floorZ]);
+  backMesh = flat([-1, -1, 0, 3, -1, 0, -1, 3, 0]);
+  const [x0, y0, z0] = lo, [x1, y1, z1] = hi, box = [];
+  for (const [a, b] of [[[x0, y0, z0], [x1, y0, z0]], [[x1, y0, z0], [x1, y1, z0]], [[x1, y1, z0], [x0, y1, z0]], [[x0, y1, z0], [x0, y0, z0]],
+    [[x0, y0, z1], [x1, y0, z1]], [[x1, y0, z1], [x1, y1, z1]], [[x1, y1, z1], [x0, y1, z1]], [[x0, y1, z1], [x0, y0, z1]],
+    [[x0, y0, z0], [x0, y0, z1]], [[x1, y0, z0], [x1, y0, z1]], [[x1, y1, z0], [x1, y1, z1]], [[x0, y1, z0], [x0, y1, z1]]]) box.push(...a, ...b);
+  boxMesh = flat(box);
+  gl.bindVertexArray(null);
+
+  // 그림자를 만들기 위해, 조명 쪽에서 본 깊이를 따로 그려 둘 곳.
+  shadowTexture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, shadowTexture);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+  shadowBuffer = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, shadowBuffer);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTexture, 0);
+  gl.drawBuffers([gl.NONE]);
+  gl.readBuffer(gl.NONE);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  buildPartList();
 }
 
-function frame() {
-  if (spin) { view.yaw += 0.004; dirty = true; }
-  if (dirty) { dirty = false; draw(); }
+// ---- 상태 ---------------------------------------------------------------
+const VIEWS = {
+  home: { yaw: -0.95, pitch: 0.4 }, front: { yaw: -Math.PI / 2, pitch: 0.04 },
+  side: { yaw: 0, pitch: 0.04 }, top: { yaw: -Math.PI / 2, pitch: 1.5 },
+};
+const view = { yaw: VIEWS.home.yaw - 1.1, pitch: 0.75, distance: radius * 5.2 };
+const FIT = 3.35;  // 물건 크기의 몇 배만큼 떨어져서 볼지
+let goal = { ...VIEWS.home, distance: radius * FIT };  // 시점이 부드럽게 옮겨 갈 곳
+let holo = false, spin = true, showDims = false, explode = 0, cut = 0, dirty = true;
+const born = performance.now();
+let touched = false;
+
+function setCommon(p, clipAt, reveal) {
+  gl.uniform3f(p.at("clipAxis"), 0, 0, 1);
+  gl.uniform1f(p.at("clipAt"), clipAt);
+  gl.uniform1f(p.at("reveal"), reveal);
+}
+
+function draw(now) {
+  const time = (now - born) / 1000;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const width = Math.max(1, Math.floor(canvas.clientWidth * dpr)), height = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+  if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+  const aspect = width / height;
+
+  // 켜질 때: 아래에서부터 차오르며 만들어진다.
+  const build = Math.min(1, time / 1.5);
+  const reveal = build < 1 ? floorZ + (hi[2] - floorZ + radius * 0.06) * (1 - Math.pow(1 - build, 2)) : 1e9;
+  const spread = radius * (1 + explode * 1.5);
+  const clipAt = cut > 0.001 ? hi[2] + explode * radius * 1.6 - cut * (hi[2] - lo[2] + explode * radius * 1.6) : 1e9;
+  for (const mesh of meshes) mesh.offset = scale(mesh.away, explode * 1.6);
+
+  // 세로로 긴 화면(휴대폰)에서는 양옆이 잘리지 않게 그만큼 물러나서 본다.
+  const distance = view.distance * (1 + explode * 0.75) * Math.max(1, 1.05 / aspect);
+  const out = [Math.cos(view.pitch) * Math.cos(view.yaw), Math.cos(view.pitch) * Math.sin(view.yaw), Math.sin(view.pitch)];
+  const target = add(center, [0, 0, explode * radius * 0.35]);
+  const eye = add(target, scale(out, distance));
+  const up = Math.abs(out[2]) > 0.999 ? [-Math.cos(view.yaw), -Math.sin(view.yaw), 0] : [0, 0, 1];
+  const vp = multiply(perspective(0.62, aspect, distance / 100, distance + spread * 30), lookAt(eye, target, up));
+  // 아래쪽 단추 줄에 가리지 않게 화면에서 조금 위로 올려 그린다.
+  const lift = aspect < 1 ? 0.1 : 0.13;
+  for (let c = 0; c < 4; c++) vp[c * 4 + 1] += lift * vp[c * 4 + 3];
+
+  // 조명은 늘 보는 사람의 왼쪽 위 앞에서 비춘다. 돌려 봐도 보이는 면이 밝다.
+  const right = [-Math.sin(view.yaw), Math.cos(view.yaw), 0];
+  const L = unit(add(add(scale([Math.cos(view.yaw), Math.sin(view.yaw), 0], 0.55), scale(right, -0.62)), [0, 0, 1.0]));
+  const lightVp = multiply(ortho(spread * 1.25, 0.1, spread * 8), lookAt(add(target, scale(L, spread * 4)), target, [0, 0, 1]));
+
+  const drawMeshes = (p, glass) => {
+    for (const mesh of meshes) {
+      if (!mesh.visible || (glass !== undefined && (mesh.material.alpha < 0.99) !== glass)) continue;
+      gl.uniform3fv(p.at("offset"), mesh.offset);
+      if (p === meshProgram) {
+        gl.uniform3fv(p.at("color"), mesh.color);
+        gl.uniform1f(p.at("metal"), mesh.material.metal);
+        gl.uniform1f(p.at("rough"), mesh.material.rough);
+        gl.uniform1f(p.at("alpha"), mesh.material.alpha);
+      }
+      gl.bindVertexArray(mesh.faces);
+      gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+    }
+  };
+
+  // 1) 그림자용 깊이
+  if (!holo) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, shadowBuffer);
+    gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+    gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(depthProgram);
+    gl.uniformMatrix4fv(depthProgram.at("lightVp"), false, lightVp);
+    setCommon(depthProgram, clipAt, reveal);
+    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2.5, 6);
+    drawMeshes(depthProgram, false);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  // 2) 배경
+  gl.viewport(0, 0, width, height);
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+  gl.useProgram(backProgram);
+  gl.uniform1f(backProgram.at("holo"), holo ? 1 : 0);
+  gl.uniform1f(backProgram.at("aspect"), aspect);
+  gl.bindVertexArray(backMesh);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, shadowTexture);
+  const useMesh = (mirror) => {
+    gl.useProgram(meshProgram);
+    gl.uniformMatrix4fv(meshProgram.at("vp"), false, vp);
+    gl.uniformMatrix4fv(meshProgram.at("lightVp"), false, lightVp);
+    gl.uniform3fv(meshProgram.at("eye"), eye);
+    gl.uniform3fv(meshProgram.at("L"), L);
+    gl.uniform1f(meshProgram.at("mirror"), mirror ? 1 : 0);
+    gl.uniform1f(meshProgram.at("floorZ"), floorZ);
+    gl.uniform1f(meshProgram.at("size"), radius);
+    gl.uniform1f(meshProgram.at("holo"), holo ? 1 : 0);
+    gl.uniform1f(meshProgram.at("time"), time);
+    gl.uniform1f(meshProgram.at("cutting"), cut > 0.001 ? 1 : 0);
+    gl.uniform1f(meshProgram.at("shadowOn"), holo ? 0 : 1);
+    gl.uniform1i(meshProgram.at("shadowMap"), 0);
+    setCommon(meshProgram, clipAt, reveal);
+  };
+  const useFloor = () => {
+    gl.useProgram(floorProgram);
+    gl.uniformMatrix4fv(floorProgram.at("vp"), false, vp);
+    gl.uniformMatrix4fv(floorProgram.at("lightVp"), false, lightVp);
+    gl.uniform2f(floorProgram.at("middle"), center[0], center[1]);
+    gl.uniform1f(floorProgram.at("size"), radius);
+    gl.uniform1f(floorProgram.at("cell"), cell);
+    gl.uniform1f(floorProgram.at("holo"), holo ? 1 : 0);
+    gl.uniform1f(floorProgram.at("time"), time);
+    gl.uniform1f(floorProgram.at("shadowOn"), 1);
+    gl.uniform1i(floorProgram.at("shadowMap"), 0);
+    gl.bindVertexArray(floorMesh);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  };
+  const drawEdges = (alpha, glow) => {
+    gl.useProgram(lineProgram);
+    gl.uniformMatrix4fv(lineProgram.at("vp"), false, vp);
+    setCommon(lineProgram, clipAt, reveal);
+    for (const mesh of meshes) {
+      if (!mesh.visible) continue;
+      const c = glow ? mesh.color.map((v) => v * 0.35 + 0.6) : mesh.color.map((v) => v * 0.5 + 0.5);
+      gl.uniform3fv(lineProgram.at("offset"), mesh.offset);
+      gl.uniform4f(lineProgram.at("color"), glow ? 0.35 * c[0] : c[0], glow ? c[1] : c[1], glow ? c[2] * 1.2 : c[2], alpha);
+      gl.bindVertexArray(mesh.edges);
+      gl.drawElements(gl.LINES, mesh.edgeCount, gl.UNSIGNED_INT, 0);
+    }
+  };
+
+  gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+  if (holo) {
+    // 홀로그램: 빛으로만 이루어진 것처럼, 겹칠수록 밝아지게 더해서 그린다.
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
+    if (eye[2] > floorZ) useFloor();
+    gl.disable(gl.DEPTH_TEST);
+    useMesh(false);
+    drawMeshes(meshProgram);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    drawEdges(0.85, true);
+    gl.depthMask(true);
+  } else {
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    if (eye[2] > floorZ) {
+      useMesh(true);      // 바닥에 비친 모습
+      drawMeshes(meshProgram, false);
+      gl.depthMask(false);
+      useFloor();
+      gl.depthMask(true);
+    }
+    useMesh(false);
+    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
+    drawMeshes(meshProgram, false);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    drawEdges(0.16, false);
+    gl.depthMask(false);
+    useMesh(false);
+    gl.enable(gl.CULL_FACE);         // 투명한 부품은 맨 나중에, 보이는 쪽 겉면만 그린다
+    drawMeshes(meshProgram, true);
+    gl.disable(gl.CULL_FACE);
+    gl.depthMask(true);
+  }
+
+  // 치수선과 숫자
+  for (const id of ["dimX", "dimY", "dimZ"]) $(id).hidden = !showDims;
+  if (showDims) {
+    gl.useProgram(lineProgram);
+    gl.uniformMatrix4fv(lineProgram.at("vp"), false, vp);
+    gl.uniform3f(lineProgram.at("offset"), 0, 0, 0);
+    setCommon(lineProgram, 1e9, 1e9);
+    gl.uniform4f(lineProgram.at("color"), 0.31, 0.86, 1.0, 0.7);
+    gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindVertexArray(boxMesh);
+    gl.drawArrays(gl.LINES, 0, 24);
+    // 보는 쪽에 가까운 모서리에 숫자를 붙인다.
+    const nearX = out[0] > 0 ? hi[0] : lo[0], nearY = out[1] > 0 ? hi[1] : lo[1], farX = out[0] > 0 ? lo[0] : hi[0];
+    const place = (id, point, text) => {
+      const s = project(vp, point), el = $(id);
+      el.hidden = s[2] <= 0;
+      el.style.left = ((s[0] * 0.5 + 0.5) * canvas.clientWidth) + "px";
+      el.style.top = ((1 - (s[1] * 0.5 + 0.5)) * canvas.clientHeight) + "px";
+      el.textContent = text;
+    };
+    place("dimX", [center[0], nearY, lo[2]], "가로 " + fmt(data.size_mm[0]) + " mm");
+    place("dimY", [nearX, center[1], lo[2]], "세로 " + fmt(data.size_mm[1]) + " mm");
+    place("dimZ", [farX, nearY, center[2]], "높이 " + fmt(data.size_mm[2]) + " mm");
+  }
+  gl.bindVertexArray(null);
+  return build < 1;
+}
+
+function frame(now) {
+  let moving = false;
+  if (goal) {
+    // 시점을 목표로 부드럽게 옮긴다. 가까운 쪽으로 돈다.
+    let turn = goal.yaw - view.yaw;
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+    view.yaw += turn * 0.085; view.pitch += (goal.pitch - view.pitch) * 0.085;
+    if (goal.distance) view.distance += (goal.distance - view.distance) * 0.085;
+    moving = true;
+    if (Math.abs(turn) < 0.002 && Math.abs(goal.pitch - view.pitch) < 0.002 && (!goal.distance || Math.abs(goal.distance - view.distance) < radius * 0.004)) goal = null;
+  } else if (spin) {
+    view.yaw += 0.0035;
+    moving = true;
+  }
+  if (moving || dirty || holo) {
+    dirty = false;
+    if (draw(now)) dirty = true;
+  }
   requestAnimationFrame(frame);
 }
 
-// ---- 조작: 끌어서 돌리기, 휠이나 두 손가락으로 확대 -----------------------
+// ---- 부품 목록 ----------------------------------------------------------
+function buildPartList() {
+  const list = $("partList");
+  const refresh = () => { $("shown").textContent = meshes.filter((m) => m.visible).length + " / " + meshes.length; };
+  for (const mesh of meshes) {
+    const row = document.createElement("button"), dot = document.createElement("i"), text = document.createElement("span"), sub = document.createElement("small");
+    row.className = "part";
+    dot.style.background = mesh.part.color;
+    text.textContent = mesh.part.name;
+    sub.textContent = mesh.material.label + (mesh.part.size_mm ? " · " + mesh.part.size_mm.map(fmt).join(" × ") : "");
+    text.append(sub);
+    row.append(dot, text);
+    row.title = "눌러서 숨기거나 보이기";
+    row.onclick = () => { mesh.visible = !mesh.visible; row.classList.toggle("off", !mesh.visible); refresh(); dirty = true; };
+    list.append(row);
+  }
+  refresh();
+  if (window.matchMedia("(min-width: 761px)").matches && meshes.length > 1) $("parts").classList.remove("closed");
+  if (meshes.length < 2) { $("parts").hidden = true; $("partsToggle").hidden = true; document.querySelector("label.slide").hidden = true; }
+}
+
+// ---- 조작 ---------------------------------------------------------------
 const fingers = new Map();
 let pinch = 0;
-function stopSpin() { spin = false; document.getElementById("spin").classList.remove("on"); }
+function hands() {
+  goal = null;
+  if (!touched) { touched = true; $("hint").style.opacity = 0; }
+  if (spin) { spin = false; $("spin").classList.remove("on"); }
+  document.querySelectorAll("[data-view]").forEach((b) => b.classList.remove("on"));
+}
 function zoom(factor) {
-  view.distance = Math.min(radius * 40, Math.max(radius * 0.4, view.distance * factor));
+  view.distance = Math.min(radius * 30, Math.max(radius * 0.5, view.distance * factor));
   dirty = true;
 }
-canvas.addEventListener("pointerdown", (e) => {
-  canvas.setPointerCapture(e.pointerId);
-  fingers.set(e.pointerId, [e.clientX, e.clientY]);
-  pinch = 0;
-  stopSpin();
-});
+canvas.addEventListener("pointerdown", (e) => { canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, [e.clientX, e.clientY]); pinch = 0; hands(); });
 canvas.addEventListener("pointermove", (e) => {
   const last = fingers.get(e.pointerId);
   if (!last) return;
   fingers.set(e.pointerId, [e.clientX, e.clientY]);
   if (fingers.size === 1) {
     view.yaw -= (e.clientX - last[0]) * 0.008;
-    view.pitch = Math.min(1.5, Math.max(-1.5, view.pitch + (e.clientY - last[1]) * 0.008));
+    view.pitch = Math.min(1.55, Math.max(-1.2, view.pitch + (e.clientY - last[1]) * 0.008));
     dirty = true;
   } else if (fingers.size === 2) {
     const [a, b] = [...fingers.values()];
@@ -260,20 +737,46 @@ canvas.addEventListener("pointermove", (e) => {
     pinch = gap;
   }
 });
-for (const name of ["pointerup", "pointercancel"]) {
-  canvas.addEventListener(name, (e) => { fingers.delete(e.pointerId); pinch = 0; });
+for (const name of ["pointerup", "pointercancel"]) canvas.addEventListener(name, (e) => { fingers.delete(e.pointerId); pinch = 0; });
+canvas.addEventListener("wheel", (e) => { e.preventDefault(); hands(); zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
+canvas.addEventListener("dblclick", () => { goal = { ...VIEWS.home, distance: radius * FIT }; });
+// 조작 안내는 아래 단추 줄 바로 위에 둔다. 창이 좁으면 단추 줄이 여러 줄이 되므로 높이를 재서 맞춘다.
+function placeHint() { $("hint").style.bottom = ($("dock").offsetHeight + 34) + "px"; }
+window.addEventListener("resize", () => { dirty = true; placeHint(); });
+placeHint();
+
+document.querySelectorAll("[data-view]").forEach((button) => {
+  button.onclick = () => {
+    hands();
+    goal = { ...VIEWS[button.dataset.view], distance: radius * FIT };
+    button.classList.add("on");
+  };
+});
+function setMode(next) {
+  holo = next;
+  $("modeReal").classList.toggle("on", !holo);
+  $("modeHolo").classList.toggle("on", holo);
+  dirty = true;
 }
-canvas.addEventListener("wheel", (e) => { e.preventDefault(); stopSpin(); zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
-window.addEventListener("resize", () => { dirty = true; });
-document.getElementById("spin").onclick = (e) => { spin = !spin; e.target.classList.toggle("on", spin); };
-document.getElementById("xray").onclick = (e) => { xray = !xray; e.target.classList.toggle("on", xray); dirty = true; };
-document.getElementById("reset").onclick = () => { view = { ...home }; dirty = true; };
+$("modeReal").onclick = () => setMode(false);
+$("modeHolo").onclick = () => setMode(true);
+$("spin").onclick = () => { spin = !spin; goal = null; $("spin").classList.toggle("on", spin); };
+$("dims").onclick = () => { showDims = !showDims; $("dims").classList.toggle("on", showDims); dirty = true; };
+$("partsToggle").onclick = () => { $("partsToggle").classList.toggle("on", !$("parts").classList.toggle("closed")); };
+$("explode").oninput = (e) => { explode = Number(e.target.value); dirty = true; };
+$("cut").oninput = (e) => { cut = Number(e.target.value); dirty = true; };
+setTimeout(() => { $("hint").style.opacity = 0; }, 6000);
 
 if (!gl) {
-  document.getElementById("error").style.display = "block";
+  $("error").style.display = "block";
 } else {
-  setup();
-  frame();
+  try {
+    setup();
+    requestAnimationFrame(frame);
+  } catch (error) {
+    console.error(error);
+    $("error").style.display = "block";
+  }
 }
 </script>
 </body>

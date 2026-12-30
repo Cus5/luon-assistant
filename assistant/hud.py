@@ -46,8 +46,9 @@ def blend(color: str, other: str, amount: float) -> str:
 
 
 class Hud:
-    SIZE = 340
-    HEIGHT = 520
+    WIDTH = 380
+    HEIGHT = 640
+    BARS = 56  # 가운데를 둘러싼 소리 막대 수
 
     def __init__(self, board: Board, name: str, on_top: bool = True):
         import tkinter as tk
@@ -57,20 +58,22 @@ class Hud:
         self.root = tk.Tk()
         self.root.title(name)
         self.root.configure(bg=BACKGROUND)
-        self.root.geometry(f"{self.SIZE}x{self.HEIGHT}")
+        self.root.geometry(f"{self.WIDTH}x{self.HEIGHT}")
         self.root.resizable(False, False)
         if on_top:
             self.root.attributes("-topmost", True)
         self.root.protocol("WM_DELETE_WINDOW", self.root.destroy)
 
         self.canvas = tk.Canvas(
-            self.root, width=self.SIZE, height=self.HEIGHT, bg=BACKGROUND, highlightthickness=0
+            self.root, width=self.WIDTH, height=self.HEIGHT, bg=BACKGROUND, highlightthickness=0
         )
         self.canvas.pack()
         self.font = "Malgun Gothic"
         self.started = time.time()
         self.smooth_level = 0.0
         self.angle = 0.0
+        self.bars = [0.0] * self.BARS
+        self.color = STATES["starting"][1]  # 상태가 바뀔 때 색이 서서히 옮겨 간다
 
     def run(self) -> None:
         self._tick()
@@ -88,7 +91,8 @@ class Hud:
     def draw(self) -> None:
         board, c = self.board, self.canvas
         state = board.state if board.state in STATES else "standby"
-        label, color = STATES[state]
+        label, target = STATES[state]
+        self.color = color = blend(self.color, target, 0.18)
         now = time.time() - self.started
         self.smooth_level += (board.level - self.smooth_level) * 0.35
         level = self.smooth_level
@@ -105,62 +109,131 @@ class Hud:
             energy = 0.3 + 0.1 * math.sin(now * 6)
 
         c.delete("all")
-        cx, cy = self.SIZE / 2, 170
+        w, cx, cy = self.WIDTH, self.WIDTH / 2, 218
+        self._backdrop(color, cx, cy)
 
-        # 바깥 눈금 고리
-        for i in range(60):
-            a = math.radians(i * 6)
-            r1, r2 = 138, 144 if i % 5 else 150
+        # 맨 위: 이름과 시계
+        c.create_oval(20, 23, 28, 31, fill=color, outline="")
+        c.create_text(36, 27, text=" ".join(self.name.upper()), anchor="w", fill="#ffffff", font=(self.font, 11, "bold"))
+        c.create_text(w - 20, 27, text=time.strftime("%H:%M"), anchor="e", fill="#7fa3b8", font=(self.font, 11))
+        c.create_line(20, 46, w - 20, 46, fill=blend(BACKGROUND, color, 0.22))
+
+        # 바깥 눈금 고리 (천천히 돈다)
+        turn = math.radians(self.angle * 0.3)
+        for i in range(72):
+            a = turn + math.radians(i * 5)
+            long = i % 6 == 0
+            r1, r2 = 150, 158 if long else 154
             c.create_line(
-                cx + r1 * math.cos(a), cy + r1 * math.sin(a),
-                cx + r2 * math.cos(a), cy + r2 * math.sin(a),
-                fill=blend(DIM, color, 0.35),
+                cx + r1 * math.cos(a), cy + r1 * math.sin(a), cx + r2 * math.cos(a), cy + r2 * math.sin(a),
+                fill=blend(BACKGROUND, color, 0.7 if long else 0.3), width=2 if long else 1,
             )
+
+        # 기울어져 도는 고리 두 개: 옆에서 본 원은 납작해 보이므로, 납작한 정도를 바꾸면 입체로 도는 것처럼 보인다.
+        for phase, radius, strength in ((0.0, 140, 0.42), (1.9, 128, 0.3)):
+            squash = math.sin(now * (0.5 + speed * 0.08) + phase)
+            half = max(2.0, radius * abs(squash))
+            c.create_oval(cx - radius, cy - half, cx + radius, cy + half, outline=blend(BACKGROUND, color, strength), width=2)
+            c.create_oval(cx - half, cy - radius, cx + half, cy + radius, outline=blend(BACKGROUND, color, strength * 0.6))
+
         # 도는 호 세 겹
-        for radius, width, extent, direction, offset in (
-            (126, 3, 70, 1, 0), (126, 3, 70, 1, 180), (112, 2, 110, -1.6, 40), (112, 2, 40, -1.6, 220),
-            (98, 5, 200, 0.7, 90),
+        for radius, width, extent, direction, offset, strength in (
+            (140, 3, 64, 1, 0, 0.95), (140, 3, 64, 1, 180, 0.95), (140, 1, 360, 0, 0, 0.16),
+            (124, 2, 100, -1.6, 40, 0.75), (124, 2, 36, -1.6, 220, 0.75), (124, 6, 10, -1.6, 160, 0.9),
+            (108, 5, 190, 0.7, 90, 0.5), (108, 1, 360, 0, 0, 0.2),
         ):
             c.create_arc(
                 cx - radius, cy - radius, cx + radius, cy + radius,
-                start=(self.angle * direction + offset) % 360, extent=extent,
-                style="arc", outline=blend(DIM, color, 0.85), width=width,
+                start=(self.angle * direction + offset) % 360, extent=extent if extent < 360 else 359.9,
+                style="arc", outline=blend(BACKGROUND, color, strength), width=width,
             )
-        # 목소리 크기에 따라 커지는 가운데 원
-        core = 54 + 26 * energy
-        for step in range(6, 0, -1):
-            r = core + step * 5
-            c.create_oval(cx - r, cy - r, cx + r, cy + r, outline=blend(BACKGROUND, color, 0.10 * (7 - step)), width=2)
-        c.create_oval(cx - core, cy - core, cx + core, cy + core, fill=blend(BACKGROUND, color, 0.22 + 0.5 * energy), outline=color, width=2)
-        c.create_text(cx, cy, text=" ".join(self.name.upper()), fill="#ffffff", font=(self.font, 15, "bold"))
 
-        # 상태 글씨
+        # 가운데 빛나는 공: 안쪽으로 갈수록 밝고, 왼쪽 위에 밝은 점을 두어 둥글게 보이게 한다.
+        core = 50 + 14 * energy
+        for step in range(7, 0, -1):
+            r = core + step * 5
+            c.create_oval(cx - r, cy - r, cx + r, cy + r, outline="", fill=blend(BACKGROUND, color, 0.07 + 0.03 * (8 - step)))
+        # 소리 막대: 가운데를 빙 둘러 목소리 크기만큼 튀어나온다. 대기 중에도 움직여서 마이크가 살아 있음을 알 수 있다.
+        for i in range(self.BARS):
+            wave = 0.5 + 0.5 * math.sin(now * 7.0 + i * 1.7) * math.sin(now * 3.1 + i * 0.53)
+            goal = energy * (0.25 + 0.75 * wave)
+            self.bars[i] += (goal - self.bars[i]) * 0.4
+            a = math.radians(i * 360 / self.BARS - 90)
+            r1, r2 = core + 7, core + 10 + 30 * self.bars[i]
+            c.create_line(
+                cx + r1 * math.cos(a), cy + r1 * math.sin(a), cx + r2 * math.cos(a), cy + r2 * math.sin(a),
+                fill=blend(color, "#ffffff", 0.5 * self.bars[i]), width=3,
+            )
+
+        # 가운데 빛나는 공의 속
+        for step in range(10):
+            t = step / 9
+            r = core * (1 - 0.82 * t)
+            ox, oy = -core * 0.22 * t, -core * 0.26 * t
+            c.create_oval(
+                cx + ox - r, cy + oy - r, cx + ox + r, cy + oy + r, outline="",
+                fill=blend(blend(BACKGROUND, color, 0.3 + 0.25 * energy), "#ffffff", 0.07 * step * (0.6 + 0.5 * energy)),
+            )
+        c.create_oval(cx - core, cy - core, cx + core, cy + core, outline=color, width=2)
+        c.create_text(cx, cy, text=" ".join(self.name.upper()), fill="#ffffff", font=(self.font, 14, "bold"))
+
+        # 상태 알림 띠
         text = label
         if state == "standby":
             text = "소리가 들립니다…" if board.hearing else f"대기 중 · “{self.name}” 하고 불러 주세요"
         elif state == "awake":
             text = "듣고 있습니다 · 말씀하세요"
-        c.create_text(cx, 338, text=text, fill=color, font=(self.font, 13, "bold"))
+        self._round(40, 396, w - 40, 432, 18, fill=blend(BACKGROUND, color, 0.14), outline=blend(BACKGROUND, color, 0.6))
+        c.create_text(cx, 414, text=text, fill=blend(color, "#ffffff", 0.35), font=(self.font, 12, "bold"))
 
-        # 마이크 크기 막대: 대기 중에도 움직이므로 마이크가 살아 있는지 알 수 있다.
-        c.create_text(22, 366, text="마이크", anchor="w", fill="#5f7f93", font=(self.font, 9))
-        left, right = 70, self.SIZE - 22
-        c.create_rectangle(left, 361, right, 371, outline=DIM, fill=BACKGROUND)
-        c.create_rectangle(left, 361, left + (right - left) * min(1.0, level), 371, outline="", fill=color)
+        # 마이크 크기: 칸칸이 차오르는 막대
+        c.create_text(22, 456, text="마이크", anchor="w", fill="#5f7f93", font=(self.font, 9))
+        left, right, cells = 70, w - 22, 28
+        gap = (right - left) / cells
+        lit = round(min(1.0, level) * cells)
+        for i in range(cells):
+            shade = blend(color, "#ffffff", 0.5 * i / cells) if i < lit else blend(BACKGROUND, color, 0.16)
+            c.create_rectangle(left + i * gap, 450, left + i * gap + gap - 3, 462, outline="", fill=shade)
 
         # 마지막 대화
-        y = 392
+        y = 480
         if board.heard:
-            y = self._line(y, "나", board.heard, "#9fd8ea")
+            y = self._line(y, "나", board.heard, "#9fd8ea", color)
         if board.reply:
-            y = self._line(y, self.name, board.reply, "#ffffff")
+            y = self._line(y, self.name, board.reply, "#ffffff", color)
         if board.ignored and state == "standby":
-            self._line(y, "넘김", board.ignored, "#566b78")
+            self._line(y, "넘김", board.ignored, "#566b78", color)
 
-    def _line(self, y: float, who: str, text: str, color: str) -> float:
-        if len(text) > 74:
-            text = text[:73] + "…"
-        item = self.canvas.create_text(
-            20, y, text=f"{who}: {text}", anchor="nw", width=self.SIZE - 40, fill=color, font=(self.font, 10)
-        )
-        return self.canvas.bbox(item)[3] + 6
+    def _backdrop(self, color: str, cx: float, cy: float) -> None:
+        """바탕: 옅은 모눈, 가운데에서 퍼지는 빛, 네 귀의 꺾쇠."""
+        c, w, h = self.canvas, self.WIDTH, self.HEIGHT
+        for step in range(6, 0, -1):
+            r = 60 + step * 34
+            c.create_oval(cx - r, cy - r, cx + r, cy + r, outline="", fill=blend(BACKGROUND, color, 0.012 * (7 - step)))
+        grid = blend(BACKGROUND, color, 0.07)
+        for x in range(0, w, 38):
+            c.create_line(x, 0, x, h, fill=grid)
+        for y in range(0, h, 38):
+            c.create_line(0, y, w, y, fill=grid)
+        edge, n = blend(BACKGROUND, color, 0.75), 16
+        for x, y, dx, dy in ((8, 8, 1, 1), (w - 8, 8, -1, 1), (8, h - 8, 1, -1), (w - 8, h - 8, -1, -1)):
+            c.create_line(x + dx * n, y, x, y, x, y + dy * n, fill=edge, width=2)
+
+    def _round(self, x1: float, y1: float, x2: float, y2: float, r: float, **style) -> None:
+        """모서리가 둥근 네모."""
+        points = [
+            x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2, x2 - r, y2,
+            x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1,
+        ]
+        self.canvas.create_polygon(points, smooth=True, **style)
+
+    def _line(self, y: float, who: str, text: str, ink: str, color: str) -> float:
+        if len(text) > 64:
+            text = text[:63] + "…"
+        c, w = self.canvas, self.WIDTH
+        words = c.create_text(34, y + 26, text=text, anchor="nw", width=w - 68, fill=ink, font=(self.font, 10))
+        bottom = c.bbox(words)[3] + 10
+        self._round(20, y, w - 20, bottom, 12, fill=blend(BACKGROUND, color, 0.07), outline=blend(BACKGROUND, color, 0.3))
+        c.tag_raise(words)
+        c.create_text(34, y + 7, text=who, anchor="nw", fill=blend(BACKGROUND, color, 0.85), font=(self.font, 8, "bold"))
+        return bottom + 8

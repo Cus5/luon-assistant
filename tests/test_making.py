@@ -115,6 +115,72 @@ def test_bad_designs_say_what_is_wrong(parts, expected):
         cad.build_parts(parts)
 
 
+def test_round_shapes_are_smooth_enough_to_look_curved():
+    small, big = cad.build_parts([{"name": "작은 것", "shape": {"type": "cylinder", "radius": 3, "height": 5}}])[0], None
+    big = cad.build_parts([{"name": "큰 것", "shape": {"type": "cylinder", "radius": 40, "height": 5}}])[0]
+    # 큰 원일수록 더 잘게 나눈다. 반지름 40짜리 원기둥의 옆면은 90조각 이상이다.
+    assert big.solid.num_tri() > small.solid.num_tri()
+    assert big.solid.num_tri() >= 4 * 90
+
+
+def test_cylinder_edges_can_be_rounded():
+    sharp = cad.build_parts([{"name": "a", "shape": {"type": "cylinder", "radius": 10, "height": 8}}])[0]
+    soft = cad.build_parts([{"name": "a", "shape": {"type": "cylinder", "radius": 10, "height": 8, "round": 2}}])[0]
+    assert cad.summarize([soft])["size_mm"] == cad.summarize([sharp])["size_mm"] == [20.0, 20.0, 8.0]
+    assert soft.solid.volume() < sharp.solid.volume()
+
+
+def test_pipe_follows_its_points():
+    points = [[0, 0, 0], [0, 0, 30], [20, 0, 50], [40, 0, 30], [40, 0, 0]]
+    curved = cad.build_parts([{"name": "손잡이", "shape": {"type": "pipe", "points": points, "radius": 3}}])[0]
+    straight = cad.build_parts(
+        [{"name": "손잡이", "shape": {"type": "pipe", "points": points, "radius": 3, "smooth": False}}]
+    )[0]
+    assert cad.summarize([straight])["size_mm"] == [46.0, 6.0, 56.0]
+    # 곡선은 점들을 모두 지나므로 크기가 거의 같고, 한 덩어리로 이어진다.
+    size = cad.summarize([curved])["size_mm"]
+    assert abs(size[0] - 46) < 4 and size[1] == 6.0 and abs(size[2] - 56) < 4
+    assert curved.solid.volume() > 0 and len(curved.solid.decompose()) == 1
+    with pytest.raises(cad.DesignError, match="점 2개 이상"):
+        cad.build_parts([{"name": "x", "shape": {"type": "pipe", "points": [[0, 0, 0]], "radius": 3}}])
+
+
+def test_repeat_lines_up_and_circles_around():
+    ball = {"type": "sphere", "radius": 2}
+    row = cad.build_parts([{"name": "줄", "shape": {"type": "repeat", "child": ball, "count": 4, "step": [10, 0, 0]}}])
+    assert cad.summarize(row)["size_mm"] == [34.0, 4.0, 4.0]
+    ring = cad.build_parts(
+        [{"name": "원", "shape": {"type": "repeat", "child": {**ball, "move": [20, 0, 0]}, "count": 6, "around_z": 360}}]
+    )
+    assert len(ring[0].solid.decompose()) == 6  # 한 바퀴를 돌 때 처음과 끝이 겹치지 않는다
+    assert cad.summarize(ring)["size_mm"][0] == 44.0
+    for wrong in ({"count": 3}, {"count": 3, "step": [1, 0, 0], "around_z": 90}, {"count": 0, "step": [1, 0, 0]}):
+        with pytest.raises(cad.DesignError):
+            cad.build_parts([{"name": "x", "shape": {"type": "repeat", "child": ball, **wrong}}])
+
+
+def test_repeat_counts_toward_the_size_limit():
+    # 되풀이 안의 되풀이는 곱해서 센다: 30 × 30 = 900개는 한도(600개)를 넘는다.
+    ball = {"type": "sphere", "radius": 1}
+    inner = {"type": "repeat", "child": ball, "count": 30, "step": [3, 0, 0]}
+    with pytest.raises(cad.DesignError, match="너무 많습니다"):
+        cad.build_parts([{"name": "x", "shape": {"type": "repeat", "child": inner, "count": 30, "step": [0, 3, 0]}}])
+    cad.build_parts([{"name": "x", "shape": {"type": "repeat", "child": ball, "count": 200, "step": [3, 0, 0]}}])
+
+
+def test_parts_carry_material_to_the_viewer():
+    built = cad.build_parts(
+        [
+            {"name": "테두리", "material": "metal", "shape": {"type": "tube", "radius": 10, "inner_radius": 8, "height": 3}},
+            {"name": "몸통", "material": "이상한 재질", "shape": {"type": "box", "size": [10, 10, 10]}},
+        ]
+    )
+    view = cad.viewer_data(built)["parts"]
+    assert [p["material"] for p in view] == ["metal", "plastic"]
+    assert view[0]["size_mm"] == [20.0, 20.0, 3.0]
+    assert cad.summarize(built)["volume_cm3"] > 0
+
+
 def test_design_depth_and_count_are_limited():
     deep = {"type": "sphere", "radius": 1}
     for _ in range(cad.MAX_DEPTH + 2):

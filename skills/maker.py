@@ -31,6 +31,9 @@ def _page(ctx, title: str, kind: str, body: str) -> str:
     "제품이나 물건을 3D 모델로 만들어 화면에 띄우고, 3D 프린터용 STL 파일과 편집용 OBJ 파일로 저장한다. "
     "도형을 조합한 설계도를 넘기면 된다. 실제 물건의 크기를 떠올려 치수를 정하고, 바닥이 z=0에 놓이게 한다. "
     "부품은 색과 이름이 따로 붙는 덩어리이니 몸통, 뚜껑, 손잡이처럼 의미 있는 단위로 나눈다. "
+    "밋밋한 상자 하나로 끝내지 말고 실물처럼 보이게 만든다: 모서리는 radius나 round로 둥글리고, 버튼·다이얼·테두리·"
+    "스피커 구멍·통풍 홈·받침 발·이음매 같은 세부를 별도 부품이나 파낸 홈으로 넣는다(보통 부품 6~15개). "
+    "부품마다 어울리는 색과 재질(material)을 정하면 화면에서 금속은 반짝이고 고무는 무광으로, 유리는 투명하게 보인다. "
     "결과로 전체 크기와 부품별 크기·위치가 돌아오니 의도와 맞는지 확인하고, 다르면 고쳐서 다시 만든다. "
     "이미 만든 모델을 고칠 때는 get_3d_design으로 설계도를 받아, 바꿀 곳만 고친 전체 설계도를 같은 이름으로 다시 낸다.\n"
     + cad.GRAMMAR,
@@ -44,6 +47,11 @@ def _page(ctx, title: str, kind: str, body: str) -> str:
                 "properties": {
                     "name": {"type": "string", "description": "부품 이름 (예: 몸통)"},
                     "color": {"type": "string", "description": "#rrggbb 색. 생략하면 자동으로 정한다"},
+                    "material": {
+                        "type": "string",
+                        "enum": list(cad.MATERIALS),
+                        "description": "재질. plastic(유광 플라스틱, 기본), matte(무광), metal(금속), rubber(고무), glass(투명)",
+                    },
                     "shape": {"type": "object", "description": "위 문법을 따르는 도형"},
                 },
                 "required": ["name", "shape"],
