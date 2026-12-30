@@ -214,6 +214,27 @@ def connect_mail(module, path: Path, ask=ask_hidden, ask_plain=input, show=print
     return False
 
 
+def bring_to_front() -> None:
+    """도우미 창을 다른 창들 위로 올린다. 전체 화면인 루온 뒤에 숨어 있으면 있는 줄도 모른다."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32, user32 = ctypes.WinDLL("kernel32"), ctypes.WinDLL("user32")
+    kernel32.GetConsoleWindow.restype = wintypes.HWND
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
+    kernel32.SetConsoleTitleW("루온 연결 도우미")
+    window = kernel32.GetConsoleWindow()
+    if not window:
+        return
+    user32.ShowWindow(window, 9)  # 작게 접혀 있으면 편다
+    user32.SetWindowPos(window, wintypes.HWND(-1), 120, 90, 0, 0, 0x0001 | 0x0040)  # 항상 위, 크기는 그대로
+    user32.SetForegroundWindow(window)
+
+
 def load_module():
     from assistant import skills
 
@@ -224,6 +245,7 @@ def load_module():
 def main() -> None:
     which = sys.argv[1] if len(sys.argv) > 1 else "all"
     path = env_path()
+    bring_to_front()
     print("루온 연결 도우미")
     print("달력과 메일을 루온에 연결합니다. 넣은 값은 이 컴퓨터의 설정 파일에만 저장돼요.")
     module = load_module()

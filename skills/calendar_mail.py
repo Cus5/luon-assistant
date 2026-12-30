@@ -521,7 +521,8 @@ def open_connection_setup(ctx, which="all"):
     from assistant.config import ROOT
 
     which = which if which in ("all", "calendar", "mail") else "all"
-    subprocess.Popen(  # noqa: S603 - 루온 자신의 파이썬으로 자기 폴더의 도우미를 연다
-        [sys.executable, str(ROOT / "connect.py"), which], cwd=str(ROOT), creationflags=subprocess.CREATE_NEW_CONSOLE,
+    # conhost로 열어야 창이 따로 뜨고, 도우미가 그 창을 맨 위로 올릴 수 있다.
+    subprocess.Popen(  # noqa: S603, S607 - 루온 자신의 파이썬으로 자기 폴더의 도우미를 연다
+        ["conhost.exe", sys.executable, str(ROOT / "connect.py"), which], cwd=str(ROOT),
     )
     return "연결 도우미 창을 열었습니다. 창에 나오는 안내를 따라 주소나 앱 비밀번호를 그 창에 직접 붙여 넣어 달라고 전하세요."
