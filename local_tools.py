@@ -1,0 +1,138 @@
+"""Small, bounded local tools. No generated code or shell commands are evaluated."""
+import ast
+import math
+import operator
+import re
+from datetime import datetime
+
+OPS = {
+    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+    ast.Div: operator.truediv, ast.Mod: operator.mod, ast.Pow: operator.pow,
+}
+UNITS = {
+    "mm": ("length", .001), "cm": ("length", .01), "m": ("length", 1), "km": ("length", 1000),
+    "g": ("mass", 1), "kg": ("mass", 1000), "mg": ("mass", .001),
+    "초": ("time", 1), "분": ("time", 60), "시간": ("time", 3600), "일": ("time", 86400),
+    "ml": ("volume", 1), "l": ("volume", 1000),
+}
+
+
+def calculate(expr):
+    expr = expr.strip().replace("×", "*").replace("÷", "/").replace("^", "**")
+    if len(expr) > 120 or not re.fullmatch(r"[0-9.()+*/% \-]+", expr):
+        raise ValueError("숫자와 사칙연산, 괄호, 거듭제곱만 쓸 수 있어요.")
+
+    def visit(node):
+        if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+            return float(node.value)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            return (-1 if isinstance(node.op, ast.USub) else 1) * visit(node.operand)
+        if isinstance(node, ast.BinOp) and type(node.op) in OPS:
+            a, b = visit(node.left), visit(node.right)
+            if isinstance(node.op, ast.Pow) and abs(b) > 100:
+                raise ValueError
+            result = OPS[type(node.op)](a, b)
+            if type(result) is float and math.isfinite(result):
+                return result
+        raise ValueError
+
+    try:
+        return f"{visit(ast.parse(expr, mode='eval').body):.12g}"
+    except (SyntaxError, ArithmeticError, ValueError):
+        raise ValueError("계산식이나 숫자 범위를 확인해 주세요.") from None
+
+
+def convert(text):
+    match = re.fullmatch(r"(-?\d{1,12}(?:\.\d+)?)\s*([a-z]+|시간|초|분|일)(?:를|을)?\s*(?:→|=|몇|to)?\s*([a-z]+|시간|초|분|일)\s*(?:(?:으)?로|야|이야|인가요)?(?:\s*변환해?\s*줘?)?", text.lower())
+    if not match:
+        return
+    amount, src, dst = match.groups()
+    if src in UNITS and dst in UNITS and UNITS[src][0] == UNITS[dst][0]:
+        value = float(amount) * UNITS[src][1] / UNITS[dst][1]
+        return f"{amount}{src} = {value:.10g}{dst}"
+
+
+def duration(text):
+    parts = re.findall(r"(\d{1,8})\s*(시간|분|초)", text)
+    return sum(int(n)*UNITS[unit][1] for n, unit in parts)
+
+
+def timer_label(seconds):
+    return " ".join(f"{a}{b}" for a, b in (
+        (seconds//3600, "시간"), (seconds//60 % 60, "분"), (seconds % 60, "초")
+    ) if a)
+
+
+def date_time():
+    now = datetime.now()
+    return f"{now:%Y년 %m월 %d일} {'월화수목금토일'[now.weekday()]}요일 {now:%H시 %M분}"
+
+
+APPS = {"계산기", "메모장", "그림판", "작업 관리자", "탐색기", "설정", "크롬", "엣지"}
+MEDIA = {"다음 곡": "next", "이전 곡": "previous", "재생": "play_pause", "일시 정지": "play_pause",
+         "음소거": "mute", "볼륨 올려": "volume_up", "볼륨 내려": "volume_down"}
+
+
+def text_tool(text):
+    """Return a tool and its typed arguments, or None for an open-ended question."""
+    # Questions must not mutate notes, memory, tasks, or desktop state.
+    question = "?" in text or "？" in text
+    t = text.strip().rstrip("?!.,~？")
+    flat = re.sub(r"\s+", "", t)
+    if flat in ("시간", "지금몇시", "몇시야", "지금몇시야", "오늘날짜", "오늘며칠이야", "날짜", "오늘무슨요일이야"):
+        return "clock", {}
+    if flat in ("메모", "메모목록", "메모읽어줘", "메모보여줘", "메모읽기", "메모확인"):
+        return "read_notes", {}
+    if flat in ("기억", "기억목록", "뭐기억해", "나에대해뭘알아", "기억보여줘"):
+        return "recall", {}
+    if flat in ("타이머", "타이머목록", "남은시간", "타이머확인", "타이머보여줘"):
+        return "list_timers", {}
+    if flat in ("할일", "할일목록", "목표목록", "할일보여줘", "오늘할일", "내목표", "진행상황"):
+        return "tasks", {}
+    if flat in ("오늘브리핑", "브리핑", "오늘뭐하지", "뭐부터할까"):
+        return "brief", {}
+    if question or re.search(r"(기억해|기억나|기억하니|기억하세요|남겼어|인가요|맞아|할까|있어|어때|뭐야|알려줄래)$", flat):
+        return None
+    if flat in ("집중모드", "집중시작", "공부시작", "뽀모도로"):
+        return "set_timer", {"seconds": 1500, "label": "집중"}
+    if (m := re.fullmatch(r"(?:타이머)?(\d+)번?(?:타이머)?취소(?:해줘)?", flat)):
+        return "cancel_timer", {"timer_id": int(m[1])}
+    if (m := re.fullmatch(r"(?:할일|목표)?(\d+)번?(?:할일|목표)?완료(?:했어|처리해줘)?", flat)):
+        return "complete", {"id": int(m[1])}
+    if (m := re.match(r"^(메모(?:\s*추가)?|기억(?:해줘)?|목표(?:\s*추가)?|할\s*일(?:\s*추가)?|메모\s*검색|잊어줘)(?:\s*[:：]\s*|\s+)(.+)$", t)):
+        key = m[1].replace(" ", "")
+        body = m[2].strip()
+        if key.startswith("메모") and body.startswith("검색 "):
+            return "read_notes", {"term": body[3:]}
+        if key == "메모검색":
+            return "read_notes", {"term": body}
+        if key.startswith("메모"):
+            return "add_note", {"text": body}
+        if key.startswith("기억"):
+            return "remember", {"fact": body}
+        if key == "잊어줘":
+            return "forget", {"keyword": body}
+        return "goal" if key.startswith("목표") else "todo", {"text": body}
+    if (m := re.fullmatch(r"(.+?)\s*(?:이라고|라고|이라고\s*좀)?\s*(기억|메모|잊어)(?:해)?\s*(?:줘|주세요|둬)", t)):
+        key, arg = {"기억": ("remember", "fact"), "메모": ("add_note", "text"), "잊어": ("forget", "keyword")}[m[2]]
+        return key, {arg: m[1].strip()}
+    interval = r"((?:\d{1,8}\s*(?:시간|분|초)\s*){1,3})"
+    if (m := re.fullmatch(interval + r"(?:뒤|후)에?\s*(.{0,60}?)(?:알려|깨워)\s*(?:줘|주세요)", t)):
+        return "set_timer", {"seconds": duration(m[1]), "label": m[2].strip() or "타이머"}
+    if (m := re.fullmatch(r"(.{0,28}?)" + interval + r"(?:짜리\s*)?(?:타이머|알림)(?:\s*(?:줘|설정|맞춰|시작|해|주세요)){0,3}", t)):
+        return "set_timer", {"seconds": duration(m[2]), "label": m[1].strip() or "타이머"}
+    if (m := re.fullmatch(r"타이머\s+((?:\d+\s*(?:시간|분|초)\s*)+)", t)):
+        return "set_timer", {"seconds": duration(m[1]), "label": "타이머"}
+    for app in APPS:
+        if flat in {app.replace(" ", "") + suffix for suffix in ("열어", "켜줘", "열어줘", "실행", "실행해줘")}:
+            return "open_app", {"name": app}
+    for cmd, action in MEDIA.items():
+        if flat in (cmd.replace(" ", ""), cmd.replace(" ", "") + "줘"):
+            return "media_control", {"action": action}
+    if (m := re.fullmatch(r"(?:계산\s*[:：]?\s*)?([\d().+\-*/%^×÷ ]+?)(?:\s*(?:=|계산해\s*줘))?", t)):
+        if not (t.startswith("계산") or t.endswith(("=", "줘"))):
+            if not re.search(r"\d\s*[-+*/%^×÷]", t) or re.fullmatch(r"\d{1,4}-\d{1,2}(?:-\d{1,2})?", t):
+                return None
+        return "calculate", {"expression": m[1]}
+    if convert(t):
+        return "convert", {"text": t}
