@@ -9,6 +9,7 @@ from __future__ import annotations
 import getpass
 import imaplib
 import os
+import re
 import sys
 import webbrowser
 from datetime import datetime, timedelta
@@ -88,8 +89,63 @@ def check_mail(module, address: str, password: str) -> str:
     return f"메일이 연결됐어요. 안 읽은 메일은 {unread}통이에요."
 
 
+def read_masked(getch, put, paste) -> str:
+    """한 줄을 받되 글자 대신 *만 보여 준다. Ctrl+V는 클립보드를 직접 읽어, 어느 창에서든 붙여 넣기가 된다."""
+    chars: list[str] = []
+    while True:
+        ch = getch()
+        if ch in ("\r", "\n"):
+            put("\n")
+            break
+        if ch == "\x03":
+            raise KeyboardInterrupt
+        if ch == "\x16":  # Ctrl+V
+            text = (paste() or "").strip().splitlines()
+            if text:
+                chars += list(text[0])
+                put(f"[붙여 넣음: {len(text[0])}자]")
+            else:
+                put("[복사해 둔 것이 없어요]")
+        elif ch in ("\b", "\x7f"):
+            if chars:
+                chars.pop()
+                put("\b \b")
+        elif ch in ("\x00", "\xe0"):
+            getch()  # 방향키 같은 것은 두 글자로 들어온다. 버린다.
+        elif ch == "\x1b" or ch.isprintable():
+            chars.append(ch)
+            if ch != "\x1b":
+                put("*")
+    text = re.sub(r"\x1b\[[0-9;]*[~A-Za-z]", "", "".join(chars)).replace("\x1b", "")
+    return text.strip()
+
+
 def ask_hidden(prompt: str) -> str:
-    return getpass.getpass(prompt).strip()
+    """값을 화면에 보이지 않게 받는다. 받았다는 것은 알 수 있게 *와 글자 수를 보여 준다."""
+    if sys.platform != "win32" or not sys.stdin.isatty():
+        return getpass.getpass(prompt).strip()
+    import msvcrt
+
+    from assistant import skills
+
+    if skills.skill_module("system") is None:
+        skills.load_file(ROOT / "skills" / "system.py")
+
+    def paste() -> str:
+        try:
+            return skills.skill_module("system").clipboard_text()
+        except Exception:  # noqa: BLE001 - 클립보드를 못 읽어도 손으로 칠 수는 있어야 한다
+            return ""
+
+    def put(text: str) -> None:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+
+    put(prompt)
+    text = read_masked(msvcrt.getwch, put, paste)
+    if text:
+        put(f"  {len(text)}자를 받았어요. 확인하는 중이에요...\n")
+    return text
 
 
 def connect_calendar(module, path: Path, ask=ask_hidden, show=print, open_page=webbrowser.open) -> bool:
@@ -98,7 +154,8 @@ def connect_calendar(module, path: Path, ask=ask_hidden, show=print, open_page=w
     show("   1. 왼쪽 아래 '내 캘린더의 설정'에서 내 이름(캘린더)을 누릅니다.")
     show("   2. 맨 아래로 내려 '캘린더 통합'에서 'iCal 형식의 비공개 주소' 옆 복사 단추를 누릅니다.")
     show("   3. 여기로 돌아와 붙여 넣고(Ctrl+V 또는 마우스 오른쪽 단추) Enter를 누릅니다.")
-    show("  붙여 넣은 주소는 화면에 보이지 않아요. 건너뛰려면 그냥 Enter를 누르세요.")
+    show("  붙여 넣은 주소는 글자 대신 [붙여 넣음: 몇 자]로만 보여요. 그게 보이면 꼭 Enter를 눌러 주세요.")
+    show("  건너뛰려면 아무것도 넣지 않고 Enter를 누르세요.")
     open_page(CALENDAR_PAGE)
     for _ in range(3):
         address = ask("  비공개 주소: ")
@@ -139,7 +196,7 @@ def connect_mail(module, path: Path, ask=ask_hidden, ask_plain=input, show=print
         open_page(NAVER_IMAP_PAGE)
     else:
         show("  메일 서비스의 설정에서 IMAP 사용을 켜고, 앱 비밀번호가 있으면 그것을 준비해 주세요.")
-    show("  붙여 넣은 비밀번호는 화면에 보이지 않아요.")
+    show("  붙여 넣은 비밀번호는 글자 대신 [붙여 넣음: 몇 자]로만 보여요. 그게 보이면 꼭 Enter를 눌러 주세요.")
     for _ in range(3):
         password = ask("  앱 비밀번호: ").replace(" ", "")
         if not password:

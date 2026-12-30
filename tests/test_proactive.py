@@ -613,3 +613,20 @@ def test_settings_added_by_the_helper_work_without_a_restart(ctx, tmp_path, monk
     env.write_text("LUON_CALENDAR_ICS=https://calendar.example/private/basic.ics\n", encoding="utf-8")
     assert cal.calendar_address() == ["https://calendar.example/private/basic.ics"]
     assert "컴퓨터 앞" in call(NS(**{**ctx.__dict__, "origin": "remote"}), "open_connection_setup")
+
+
+def test_hidden_input_shows_that_a_paste_arrived_but_never_the_text():
+    import connect
+
+    def typed(keys, clipboard=""):
+        keys, shown = iter(keys), []
+        return connect.read_masked(lambda: next(keys), shown.append, lambda: clipboard), "".join(shown)
+
+    text, shown = typed(["\x16", "\r"], clipboard="  https://calendar.example/private-abc/basic.ics\r\n")
+    assert text == "https://calendar.example/private-abc/basic.ics" and "[붙여 넣음: 46자]" in shown and "private" not in shown
+    text, shown = typed(list("abcx") + ["\b", "\xe0", "K", "d", "\r"])
+    assert text == "abcd" and shown.count("*") == 5 and "abcd" not in shown
+    text, shown = typed(list("\x1b[200~secret16\x1b[201~") + ["\n"])  # 창이 붙여 넣기를 감싸 보내는 경우
+    assert text == "secret16"
+    text, shown = typed(["\x16", "\r"], clipboard="")
+    assert text == "" and "없어요" in shown
