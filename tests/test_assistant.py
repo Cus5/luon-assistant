@@ -546,6 +546,23 @@ def test_wake_word_tolerates_small_mishearings(heard, expected):
     assert split_wake_word(heard, Config().all_wake_words()) == expected
 
 
+@pytest.mark.parametrize(
+    "heard, expected",
+    [
+        ("론 불 켜 줘", (True, "불 켜 줘")),          # "루온"이 한 글자로 뭉쳐 적힘
+        ("론아, 지금 몇 시야", (True, "지금 몇 시야")),
+        ("론", (True, "")),
+        ("물론 그렇지", (False, "물론 그렇지")),        # 다른 낱말 속의 "론"에는 반응하지 않는다
+        ("결론부터 말해 줘", (False, "결론부터 말해 줘")),
+        ("그건 이론일 뿐이야", (False, "그건 이론일 뿐이야")),
+        ("로 시작하는 단어", (False, "로 시작하는 단어")),  # 한 글자 이름은 비슷한 발음까지 받아 주지 않는다
+        ("논 얘기 좀 하자", (False, "논 얘기 좀 하자")),
+    ],
+)
+def test_one_syllable_wake_word_counts_only_as_the_first_word(heard, expected):
+    assert split_wake_word(heard, Config().all_wake_words()) == expected
+
+
 def test_fuzzy_wake_can_be_turned_off():
     assert split_wake_word("루원 불 켜 줘", ["루온"], fuzzy=False) == (False, "루원 불 켜 줘")
 

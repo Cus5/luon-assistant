@@ -15,7 +15,8 @@ class Config:
     # 비서 이름이자 호출어. "자비스, 오늘 날씨 어때?" 처럼 부른다.
     name: str = "루온"
     # 음성 인식이 이름을 다르게 받아적는 경우를 대비한 추가 호출어.
-    wake_words: list[str] = field(default_factory=lambda: ["루온", "루 온", "luon", "ruon"])
+    # 한 글자짜리("론")는 말의 맨 앞에 따로 나올 때만 이름으로 본다.
+    wake_words: list[str] = field(default_factory=lambda: ["루온", "루 온", "luon", "ruon", "론"])
     # 이름과 발음이 한 군데만 다른 말(루원, 누온 등)도 이름으로 알아듣는다.
     wake_fuzzy: bool = True
     # 사용자를 부르는 호칭.
