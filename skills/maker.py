@@ -251,7 +251,7 @@ def run_program(ctx, title):
 
 @skill(
     "list_works",
-    "지금까지 만든 작업물(3D 모델, 보고서, 그림, 웹페이지, 프로그램)의 목록을 최근 것부터 본다.",
+    "지금까지 만든 작업물(3D 모델, 보고서, 그림, 웹페이지, 프로그램, 발표 자료)의 목록을 최근 것부터 본다.",
 )
 def list_works(ctx):
     found = works.all_works(ctx.config.data_path)

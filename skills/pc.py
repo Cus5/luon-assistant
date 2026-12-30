@@ -188,14 +188,23 @@ def look_at_screen(ctx):
     _need_windows()
     from PIL import ImageGrab
 
-    image = ImageGrab.grab()
-    return [encode_image(image), {"type": "text", "text": "지금 화면입니다."}]
+    try:
+        image = ImageGrab.grab()
+    except OSError:
+        return "화면을 캡처하지 못했습니다. 화면이 잠겨 있거나 화면 보호기가 켜져 있으면 볼 수 없습니다."
+    scale = min(1.0, SCREEN_IMAGE_MAX / max(image.size))
+    width, height = round(image.width * scale), round(image.height * scale)
+    note = f"지금 화면입니다. 이 그림은 가로 {width}, 세로 {height} 픽셀이고 왼쪽 위가 (0, 0)입니다. click_screen에는 이 그림의 좌표를 넘깁니다."
+    return [encode_image(image), {"type": "text", "text": note}]
+
+
+SCREEN_IMAGE_MAX = 1568  # AI에게 보내는 그림의 긴 변
 
 
 def encode_image(image) -> dict:
     """그림을 API에 보낼 수 있는 크기와 형식으로 바꾼다."""
     image = image.convert("RGB")
-    image.thumbnail((1568, 1568))
+    image.thumbnail((SCREEN_IMAGE_MAX, SCREEN_IMAGE_MAX))
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=80)
     return {
