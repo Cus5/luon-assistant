@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import queue
 from collections import deque
-from difflib import SequenceMatcher
 
 import numpy as np
 
@@ -50,18 +49,15 @@ class UtteranceDetector:
         self.voiced = 0
         self.level_sum = 0.0
         self.pre_roll.clear()
+        self.level = 0.0
 
     @property
     def threshold(self) -> float:
         return max(self.min_threshold, self.noise * self.ratio)
 
-    def loudness(self, frame: np.ndarray) -> float:
-        """화면 막대에 쓸 소리 크기. 말로 인정되는 크기의 두 배를 1로 본다."""
-        level = float(np.sqrt(np.mean(frame.astype(np.float64) ** 2)))
-        return min(1.0, level / (self.threshold * 2))
-
     def feed(self, frame: np.ndarray) -> np.ndarray | None:
         level = float(np.sqrt(np.mean(frame.astype(np.float64) ** 2)))
+        self.level = min(1.0, level / (2 * self.threshold))
         # 처음 0.5초쯤은 듣기만 하면서 방의 소음 크기를 잰다.
         if len(self.calibration) < CALIBRATION_FRAMES:
             self.calibration.append(level)
@@ -148,10 +144,9 @@ class Ears:
 
         self.transcriber = transcriber
         self.detector = UtteranceDetector()
-        self.queue: queue.Queue = queue.Queue()
-        # 화면 표시용 고리: on_frame(소리 크기 0~1, 말소리가 들어오는 중인지), on_transcribing()
         self.on_frame = lambda level, hearing: None
         self.on_transcribing = lambda: None
+        self.queue: queue.Queue = queue.Queue()
         self.stream = sd.InputStream(
             samplerate=SAMPLE_RATE,
             channels=1,
@@ -185,7 +180,7 @@ class Ears:
                     return None
                 continue
             audio = self.detector.feed(frame)
-            self.on_frame(self.detector.loudness(frame), self.detector.speaking)
+            self.on_frame(self.detector.level, self.detector.speaking)
             if audio is not None:
                 self.on_transcribing()
                 return self.transcriber.transcribe(audio) or None
@@ -199,42 +194,7 @@ class Ears:
         self.stream.close()
 
 
-def to_jamo(word: str) -> list:
-    """한글을 자음과 모음 낱자로 푼다. '루온' -> ㄹ ㅜ ㅇ ㅗ ㄴ"""
-    parts: list = []
-    for ch in word:
-        code = ord(ch) - 0xAC00
-        if 0 <= code < 11172:
-            parts += [("초", code // 588), ("중", code % 588 // 28)]
-            if code % 28:
-                parts.append(("종", code % 28))
-        else:
-            parts.append(ch)
-    return parts
-
-
-def sounds_like(word: str, wake_word: str, cutoff: float = 0.75) -> bool:
-    """음성 인식이 이름을 살짝 다르게 받아 적은 경우(루온 -> 루원)를 같은 이름으로 본다."""
-    if len(word) != len(wake_word):
-        return False
-    return SequenceMatcher(None, to_jamo(word), to_jamo(wake_word)).ratio() >= cutoff
-
-
-def split_fuzzy(text: str, wake_words: list[str]) -> tuple[bool, str]:
-    """첫 낱말이 호출어와 발음이 비슷한지 본다."""
-    words = text.split()
-    if not words:
-        return False, text.strip()
-    first = words[0].strip(" ,.!?~").lower()
-    candidates = {first}
-    if len(first) > 1 and first[-1] in "아야":
-        candidates.add(first[:-1])  # "루원아"
-    if any(sounds_like(c, w) for c in candidates for w in wake_words):
-        return True, " ".join(words[1:]).strip(" ,.!?~")
-    return False, text.strip()
-
-
-def split_wake_word(text: str, wake_words: list[str], fuzzy: bool = True) -> tuple[bool, str]:
+def split_wake_word(text: str, wake_words: list[str]) -> tuple[bool, str]:
     """글에서 호출어를 찾는다. (호출어가 있었는지, 호출어를 뺀 나머지 말)을 돌려준다."""
     lowered = text.lower()
     for word in sorted(wake_words, key=len, reverse=True):
@@ -257,6 +217,4 @@ def split_wake_word(text: str, wake_words: list[str], fuzzy: bool = True) -> tup
             # "오늘 날씨 어때 자비스" 처럼 호출어가 뒤에 온 경우.
             rest = before
         return True, rest
-    if fuzzy:
-        return split_fuzzy(text, wake_words)
     return False, text.strip()

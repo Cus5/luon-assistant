@@ -73,92 +73,55 @@ class Console:
     def on_tool(self, name: str) -> None:
         print(f"  · {name} 사용 중…")
 
-    def thinking(self) -> None:
-        pass
-
     def close(self) -> None:
         pass
 
 
 class VoiceChat:
-    """마이크로 듣고 스피커로 답하는 방식.
+    """마이크로 듣고 스피커로 답하는 방식."""
 
-    지금 듣고 있는지는 세 가지로 알려 준다: 상태 창(board), 알림음(sounds), 실행 창의 글.
-    - 대기: 마이크는 켜져 있지만 이름을 불러야 반응한다.
-    - 듣는 중: 이름을 불렀거나 방금 답한 직후라, 하는 말을 그대로 명령으로 받는다.
-    """
-
-    def __init__(self, config, ears, voice, timers, board, sounds):
+    def __init__(self, config, ears, voice, timers):
         self.config = config
         self.ears = ears
         self.voice = voice
         self.timers = timers
-        self.board = board
-        self.sounds = sounds
         self.wake_words = config.all_wake_words()
         self.awake_until = 0.0
-        self.was_awake = False
         self.speech_lock = threading.Lock()
-        ears.on_frame = self._on_frame
-        ears.on_transcribing = lambda: board.set_state("recognizing")
-
-    def _on_frame(self, level: float, hearing: bool) -> None:
-        self.board.level = level
-        self.board.hearing = hearing
 
     def say(self, text: str) -> None:
         print(f"{self.config.name}> {text}")
-        self.board.reply = text
-        self.board.set_state("speaking")
         with self.speech_lock:
             self.voice.say(text)
         # 방금 한 말이 마이크로 다시 들어온 것을 버리고, 잠시 동안은 이름을 안 불러도 듣는다.
         self.ears.flush()
         self.awake_until = time.time() + self.config.follow_up_seconds
-        self.was_awake = True
-        self.board.set_state("awake")
-
-    def thinking(self) -> None:
-        self.board.set_state("thinking")
 
     def listen(self) -> str | None:
         """호출어로 시작한 말(또는 대화가 이어지는 중의 말)을 돌려준다."""
         while True:
             self._announce_timers()
-            awake = time.time() < self.awake_until
-            if self.was_awake and not awake and not self.ears.detector.speaking:
-                # 이어 듣는 시간이 끝났다. 내려가는 소리로 대기로 돌아감을 알린다.
-                self.was_awake = False
-                self.sounds.play("sleep")
-            self.board.set_state("awake" if awake else "standby")
             try:
-                heard = self.ears.listen(timeout=0.5)
+                heard = self.ears.listen(timeout=1.0)
             except ConnectionError as exc:
                 print(f"  ({exc})")
-                self.sounds.play("error")
                 time.sleep(2)
                 continue
             if not heard:
                 continue
             called, rest = self._split(heard)
             if called and not rest:
-                self.board.heard = heard
-                self.sounds.play("wake")
-                self.say("네, 듣고 있습니다.")
+                self.say("네, 말씀하세요.")
                 continue
-            if called or awake:
-                self.sounds.play("wake" if called else "heard")
+            if called or time.time() < self.awake_until:
                 print(f"\n나> {rest}")
-                self.board.heard = rest
-                self.board.ignored = ""
                 return rest
-            self.board.ignored = heard
             print(f"  (들었지만 부르지 않아 넘어감: {heard})")
 
     def _split(self, heard: str) -> tuple[bool, str]:
         from assistant.ears import split_wake_word
 
-        return split_wake_word(heard, self.wake_words, self.config.wake_fuzzy)
+        return split_wake_word(heard, self.wake_words)
 
     def _announce_timers(self) -> None:
         while not self.timers.announcements.empty():
@@ -174,10 +137,7 @@ class VoiceChat:
                 return False
             if heard:
                 print(f"나> {heard}")
-                self.board.heard = heard
-                self.board.set_state("thinking")
                 return is_yes(heard)
-        self.board.set_state("thinking")
         return False
 
     def on_tool(self, name: str) -> None:
@@ -231,14 +191,7 @@ def build(config, text_mode: bool, mute: bool):
         print(NO_KEY_HELP)
         return None
 
-    from assistant.skills import LEARNED_PREFIX
-    from assistant.switchboard import Switchboard
-
     failed = load_skills(ROOT / "skills")
-    learned_folder = config.data_path / "skills"
-    learned = sorted(learned_folder.glob("*.py")) if learned_folder.is_dir() else []
-    if learned:  # 루온이 스스로 만들어 둔 스킬들
-        failed += load_skills(learned_folder, LEARNED_PREFIX)
     if failed:
         print(f"불러오지 못한 스킬 파일: {', '.join(failed)}")
 
@@ -250,73 +203,32 @@ def build(config, text_mode: bool, mute: bool):
     main_key = council_module.pick_main(config, providers)
     main_member = next(m for m in members if m.key == main_key)
 
-    from assistant.hud import Board
-    from assistant.sounds import Sounds
-
-    board = Board()
-    make_voice = lambda: Voice(config.voice, config.voice_rate, config.voice_pitch)  # noqa: E731
-    voice = None if mute or not IS_WINDOWS else make_voice()
+    voice = None if mute or not IS_WINDOWS else Voice(config.voice, config.voice_rate)
     if text_mode:
         chat = Console(config, voice)
     else:
         from assistant.ears import Ears, Transcriber
 
-        ears = Ears(Transcriber(config.stt_engine, config.whisper_model))
-        chat = VoiceChat(config, ears, voice or make_voice(), ctx.timers, board, Sounds(config.sound_cues))
+        if voice is None:
+            voice = Voice(config.voice, config.voice_rate)
+        chat = VoiceChat(config, Ears(Transcriber(config.stt_engine, config.whisper_model)), voice, ctx.timers)
 
-    # 두뇌는 하나고 말을 거는 곳은 여럿(컴퓨터, 휴대폰)이라, 교환대를 사이에 둔다.
-    desk = Switchboard(ctx, chat)
-    desk.brain = council_module.make_brain(main_member, config, memory, ctx, desk.confirm, desk.on_tool)
+    brain = council_module.make_brain(main_member, config, memory, ctx, chat.confirm, chat.on_tool)
 
     print(f"주 두뇌: {main_member.label} ({main_member.model})")
     if len(members) >= 2:
         print("회의 참여: " + ", ".join(f"{m.label} ({m.model})" for m in members))
     else:
         print("키가 하나뿐이라 회의 없이 혼자 답합니다. 다른 AI의 키를 .env에 추가하면 회의에 합류합니다.")
-    print(f"기억해 둔 것: {len(memory.facts)}개, 스스로 배운 스킬: {len(learned)}개")
-    return chat, desk, ctx, board
-
-
-def start_remote(desk, config) -> None:
-    """휴대폰에서 접속할 창구를 연다. 실패해도 비서는 그대로 쓴다."""
-    if not config.remote:
-        return
-    try:
-        from assistant.remote import Remote
-
-        remote = Remote(desk, config, describe_error)
-        remote.start()
-    except OSError as exc:
-        print(f"휴대폰 창구를 열지 못했습니다(포트 {config.remote_port}): {exc}")
-        return
-    print(f"휴대폰 창구: http://localhost:{remote.port} (비밀번호: {remote.password_source})")
-
-
-BRIEFING_REQUEST = (
-    "(사용자가 한 말이 아니라 프로그램이 보내는 알림입니다) 방금 켜졌습니다. 지금 시각에 어울리는 인사를 건네고, "
-    "get_weather로 오늘 날씨를 확인해 한 문장으로 알려 준 뒤, 부르면 듣겠다고 짧게 덧붙이세요. 모두 합쳐 세 문장 이내로."
-)
-
-
-def greet(chat, brain, config, text_mode: bool) -> None:
-    """켜질 때의 첫마디. 브리핑이 켜져 있으면 AI가 인사와 날씨를 전한다."""
-    plain = f"{config.name}입니다. " + ("무엇을 도와드릴까요?" if text_mode else "이름을 부르시면 듣겠습니다.")
-    if not config.startup_briefing:
-        chat.say(plain)
-        return
-    chat.thinking()
-    try:
-        chat.say(brain.ask(BRIEFING_REQUEST, log=False))
-    except Exception as exc:
-        print(f"  (오류: {type(exc).__name__}: {exc})")
-        chat.say(f"{plain} 다만 AI 연결에 문제가 있습니다. {describe_error(exc)}")
+    print(f"기억해 둔 것: {len(memory.facts)}개")
+    return chat, brain, ctx
 
 
 def run(chat, brain, ctx, config, text_mode: bool) -> None:
-    if not text_mode:
-        chat.sounds.play("boot")
-        chat.ears.flush()
-    greet(chat, brain, config, text_mode)
+    if text_mode:
+        chat.say(f"{config.name}입니다. 무엇을 도와드릴까요?")
+    else:
+        chat.say(f"{config.name}입니다. 이름을 부르고 말씀하세요.")
     while True:
         if text_mode:
             while not ctx.timers.announcements.empty():
@@ -325,9 +237,8 @@ def run(chat, brain, ctx, config, text_mode: bool) -> None:
         if not text:
             continue
         if squash(text) in EXIT_WORDS:
-            chat.say("알겠습니다. 필요하시면 언제든 불러 주십시오.")
+            chat.say("알겠습니다. 다음에 또 불러 주세요.")
             return
-        chat.thinking()
         try:
             reply = brain.ask(text)
         except Exception as exc:
@@ -336,36 +247,10 @@ def run(chat, brain, ctx, config, text_mode: bool) -> None:
         chat.say(reply)
 
 
-def run_with_window(chat, brain, ctx, config, board) -> None:
-    """상태 창을 띄우고, 비서는 뒤에서 따로 돌린다. 창을 닫으면 비서도 끝난다."""
-    try:
-        from assistant.hud import Hud
-
-        hud = Hud(board, config.name, config.hud_on_top)
-    except Exception as exc:
-        print(f"  (상태 창을 띄우지 못해 창 없이 실행합니다: {type(exc).__name__}: {exc})")
-        run(chat, brain, ctx, config, False)
-        return
-
-    def worker():
-        try:
-            run(chat, brain, ctx, config, False)
-        except Exception:
-            import traceback
-
-            traceback.print_exc()
-        finally:
-            board.closed = True
-
-    threading.Thread(target=worker, daemon=True).start()
-    hud.run()
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="한국어 음성 비서")
     parser.add_argument("--text", action="store_true", help="말하는 대신 키보드로 입력한다")
     parser.add_argument("--mute", action="store_true", help="--text와 함께 쓰면 소리 없이 글로만 답한다")
-    parser.add_argument("--no-hud", action="store_true", help="상태 창을 띄우지 않는다")
     args = parser.parse_args()
 
     for stream in (sys.stdout, sys.stderr):
@@ -389,13 +274,9 @@ def main() -> int:
         return 1
     if built is None:
         return 1
-    chat, brain, ctx, board = built
-    start_remote(brain, config)
+    chat, brain, ctx = built
     try:
-        if args.text or args.no_hud or not config.hud:
-            run(chat, brain, ctx, config, args.text)
-        else:
-            run_with_window(chat, brain, ctx, config, board)
+        run(chat, brain, ctx, config, args.text)
     except KeyboardInterrupt:
         print("\n종료합니다.")
     finally:

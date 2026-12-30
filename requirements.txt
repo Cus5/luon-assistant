@@ -5,5 +5,3 @@ SpeechRecognition
 sounddevice
 numpy
 pillow
-manifold3d
-markdown

@@ -59,10 +59,9 @@ def _speak_offline(text: str) -> None:
 
 
 class Voice:
-    def __init__(self, voice: str = "ko-KR-InJoonNeural", rate: str = "+6%", pitch: str = "-6Hz"):
+    def __init__(self, voice: str = "ko-KR-InJoonNeural", rate: str = "+8%"):
         self.voice = voice
         self.rate = rate
-        self.pitch = pitch
 
     def say(self, text: str) -> None:
         spoken = clean_for_speech(text)
@@ -83,7 +82,7 @@ class Voice:
         fd, path = tempfile.mkstemp(suffix=".mp3", prefix="jarvis_")
         os.close(fd)
         try:
-            asyncio.run(edge_tts.Communicate(text, self.voice, rate=self.rate, pitch=self.pitch).save(path))
+            asyncio.run(edge_tts.Communicate(text, self.voice, rate=self.rate).save(path))
             _play_mp3(path)
         finally:
             try:

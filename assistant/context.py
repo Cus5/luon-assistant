@@ -7,7 +7,6 @@ import queue
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Callable
 
 from .config import Config
 from .memory import Memory
@@ -57,9 +56,3 @@ class Context:
     config: Config
     memory: Memory
     timers: Timers = field(default_factory=Timers)
-    # 지금 처리 중인 말이 어디서 왔는지: "local"(컴퓨터 앞) 또는 "remote"(휴대폰).
-    origin: str = "local"
-    # 이번 말을 처리하며 만든 작업물들(폴더 이름). 휴대폰 화면에 열기 버튼을 띄울 때 쓴다.
-    produced: list = field(default_factory=list)
-    # 스킬이 실행 도중에 사용자에게 예/아니요를 물을 때 쓴다. 물을 길이 없으면 거절로 친다.
-    confirm: Callable[[str], bool] = lambda question: False

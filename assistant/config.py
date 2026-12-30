@@ -15,11 +15,9 @@ class Config:
     # 비서 이름이자 호출어. "자비스, 오늘 날씨 어때?" 처럼 부른다.
     name: str = "루온"
     # 음성 인식이 이름을 다르게 받아적는 경우를 대비한 추가 호출어.
-    wake_words: list[str] = field(default_factory=lambda: ["루온", "루 온", "luon", "ruon"])
-    # 이름과 발음이 한 군데만 다른 말(루원, 누온 등)도 이름으로 알아듣는다.
-    wake_fuzzy: bool = True
+    wake_words: list[str] = field(default_factory=lambda: ["루온", "루언", "누온", "루원", "루혼"])
     # 사용자를 부르는 호칭.
-    user_title: str = "윤성님"
+    user_title: str = "주인님"
     # 날씨 등을 물을 때 기본으로 쓰는 도시.
     city: str = "서울"
 
@@ -55,20 +53,7 @@ class Config:
 
     # 입(음성 합성) 설정.
     voice: str = "ko-KR-InJoonNeural"
-    voice_rate: str = "+6%"
-    voice_pitch: str = "-6Hz"
-
-    # 지금 듣고 있는지 알려 주는 장치들.
-    hud: bool = True  # 상태 창
-    hud_on_top: bool = True  # 상태 창을 다른 창 위에 항상 띄운다
-    sound_cues: bool = True  # 듣기 시작/끝을 알리는 소리
-    # 켜질 때 인사와 함께 시간·날씨를 알려 준다.
-    startup_briefing: bool = True
-
-    # 휴대폰 창구. 기본 주소 127.0.0.1은 이 컴퓨터 안에서만 열린다(밖에서는 Tailscale이 이어 준다).
-    remote: bool = True
-    remote_host: str = "127.0.0.1"
-    remote_port: int = 8765
+    voice_rate: str = "+8%"
 
     # 기억 설정.
     max_turns: int = 40
@@ -94,30 +79,20 @@ class Config:
         return seen
 
 
-def _apply(config: Config, path: Path) -> None:
-    if not path.exists():
-        return
-    raw = json.loads(path.read_text(encoding="utf-8-sig"))
-    known = {f.name for f in fields(Config)}
-    for key, value in raw.items():
-        if key not in known:
-            continue
-        current = getattr(config, key)
-        if isinstance(current, dict) and isinstance(value, dict):
-            current.update(value)  # 일부만 적어도 나머지는 기본값이 남는다.
-        else:
-            setattr(config, key, value)
-
-
 def load_config(path: Path | None = None) -> Config:
-    """config.json을 읽고, 그 옆에 config.local.json이 있으면 그 내용을 덮어씌운다.
-
-    config.json은 업데이트 때 새 버전으로 바뀌므로, 내가 바꾼 설정은 config.local.json에 적는다.
-    """
     path = path or ROOT / "config.json"
     config = Config()
-    _apply(config, path)
-    _apply(config, path.with_name("config.local.json"))
+    if path.exists():
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        known = {f.name for f in fields(Config)}
+        for key, value in raw.items():
+            if key not in known:
+                continue
+            current = getattr(config, key)
+            if isinstance(current, dict) and isinstance(value, dict):
+                current.update(value)  # 일부만 적어도 나머지는 기본값이 남는다.
+            else:
+                setattr(config, key, value)
     return config
 
 

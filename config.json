@@ -1,8 +1,7 @@
 {
   "name": "루온",
-  "wake_words": ["루온", "루 온", "luon", "ruon"],
-  "wake_fuzzy": true,
-  "user_title": "윤성님",
+  "wake_words": ["루온", "루언", "누온", "루원", "루혼"],
+  "user_title": "주인님",
   "city": "서울",
 
   "main_brain": "auto",
@@ -17,11 +16,5 @@
   "follow_up_seconds": 8,
 
   "voice": "ko-KR-InJoonNeural",
-  "voice_rate": "+6%",
-  "voice_pitch": "-6Hz",
-
-  "hud": true,
-  "hud_on_top": true,
-  "sound_cues": true,
-  "startup_briefing": true
+  "voice_rate": "+8%"
 }

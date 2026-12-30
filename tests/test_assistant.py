@@ -23,6 +23,7 @@ from assistant.memory import Memory  # noqa: E402
 from assistant.voice import clean_for_speech  # noqa: E402
 from main import is_yes, squash  # noqa: E402
 
+skills_module.load_skills(ROOT / "skills")
 pc = sys.modules["jarvis_skill_pc"]
 weather = sys.modules["jarvis_skill_weather"]
 
@@ -511,10 +512,6 @@ def test_config_and_env_files(tmp_path, monkeypatch):
     assert config.name == "울트론" and config.models["gpt"] == "gpt-x"
     assert config.models["claude"] == "claude-opus-5-6"
     assert config.all_wake_words()[0] == "울트론"
-    # 내 설정 파일이 있으면 그 값이 이긴다.
-    (tmp_path / "config.local.json").write_text(json.dumps({"name": "루온", "city": "부산"}), encoding="utf-8")
-    mine = load_config(path)
-    assert (mine.name, mine.city, mine.models["gpt"]) == ("루온", "부산", "gpt-x")
 
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setenv("GEMINI_API_KEY", "원래값")
@@ -524,144 +521,3 @@ def test_config_and_env_files(tmp_path, monkeypatch):
     import os
 
     assert os.environ["OPENAI_API_KEY"] == "sk-test" and os.environ["GEMINI_API_KEY"] == "원래값"
-
-
-# ---- 듣고 있는지 알려 주기 ----------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "heard, expected",
-    [
-        ("루원 불 켜 줘", (True, "불 켜 줘")),        # 모음 하나가 다르게 적힘
-        ("누온아 지금 몇 시야", (True, "지금 몇 시야")),  # 첫소리가 다르게 적힘 + 조사
-        ("루언", (True, "")),
-        ("Luon 음악 틀어 줘", (True, "음악 틀어 줘")),
-        ("그런 건 아니고", (False, "그런 건 아니고")),
-        ("우리 내일 뭐 해", (False, "우리 내일 뭐 해")),
-        ("누구 왔어", (False, "누구 왔어")),
-        ("주문 좀 할게", (False, "주문 좀 할게")),
-    ],
-)
-def test_wake_word_tolerates_small_mishearings(heard, expected):
-    assert split_wake_word(heard, Config().all_wake_words()) == expected
-
-
-def test_fuzzy_wake_can_be_turned_off():
-    assert split_wake_word("루원 불 켜 줘", ["루온"], fuzzy=False) == (False, "루원 불 켜 줘")
-
-
-def test_sound_cues_are_valid_short_wav_files():
-    import io
-    import wave
-
-    from assistant.sounds import CUES, Sounds
-
-    sounds = Sounds()
-    assert set(sounds.data) == set(CUES)
-    for name, data in sounds.data.items():
-        with wave.open(io.BytesIO(data)) as f:
-            seconds = f.getnframes() / f.getframerate()
-            samples = np.frombuffer(f.readframes(f.getnframes()), dtype=np.int16)
-        assert 0.05 <= seconds <= 0.5, name
-        assert 3000 < np.abs(samples).max() < 12000 and samples[0] == 0, name
-    sounds.play("wake")  # Windows가 아니면 조용히 넘어간다
-
-
-class FakeEars:
-    def __init__(self, heard):
-        self.heard = list(heard)
-        self.detector = NS(speaking=False)
-        self.flushed = 0
-
-    def listen(self, timeout=1.0):
-        item = self.heard.pop(0)
-        if callable(item):
-            item = item()
-        return item
-
-    def flush(self):
-        self.flushed += 1
-
-
-def make_voice_chat(heard, **config_changes):
-    import main as main_module
-    from assistant.hud import Board
-
-    config = Config(**config_changes)
-    board = Board()
-    states, cues, spoken = [], [], []
-    original = board.set_state
-    board.set_state = lambda state: (states.append(state), original(state))
-    chat = main_module.VoiceChat(
-        config,
-        FakeEars(heard),
-        NS(say=spoken.append),
-        Timers(),
-        board,
-        NS(play=cues.append),
-    )
-    return chat, board, states, cues, spoken
-
-
-def test_voice_chat_shows_and_sounds_when_it_listens():
-    chat, board, states, cues, spoken = make_voice_chat(["혼잣말이야", "루온", "오늘 날씨 어때"])
-    assert chat.listen() == "오늘 날씨 어때"
-    # 이름 없이 한 말은 넘기고, 이름만 부르면 소리와 말로 답한 뒤 듣는 상태가 된다.
-    assert spoken == ["네, 듣고 있습니다."]
-    assert cues == ["wake", "heard"]
-    assert states[:2] == ["standby", "standby"] and "speaking" in states and states[-1] == "awake"
-    assert board.heard == "오늘 날씨 어때" and board.ignored == ""
-
-
-def test_voice_chat_announces_return_to_standby():
-    chat, board, states, cues, spoken = make_voice_chat([None, None, "루온 불 꺼 줘"], follow_up_seconds=0.05)
-    chat.say("완료했습니다.")
-    assert board.state == "awake" and chat.ears.flushed == 1
-    time.sleep(0.1)
-    assert chat.listen() == "불 꺼 줘"
-    assert cues == ["sleep", "wake"]  # 듣기를 멈출 때 내려가는 소리가 한 번만 난다
-    assert "standby" in states
-
-
-def test_voice_chat_ignored_speech_is_shown():
-    chat, board, states, cues, spoken = make_voice_chat(["텔레비전 소리", "루온 종료"])
-    chat.listen()
-    assert cues == ["wake"]
-    chat2, board2, *_ = make_voice_chat(["텔레비전 소리", lambda: (_ for _ in ()).throw(KeyboardInterrupt)])
-    with pytest.raises(KeyboardInterrupt):
-        chat2.listen()
-    assert board2.ignored == "텔레비전 소리" and board2.state == "standby"
-
-
-def test_startup_briefing_is_not_saved_as_conversation(env):
-    import main as main_module
-
-    brain, client = make_claude(
-        env,
-        [
-            claude_reply("tool_use", tool_block("list_timers", {})),
-            claude_reply("end_turn", text_block("좋은 저녁입니다. 부르시면 듣겠습니다.")),
-        ],
-    )
-    said = []
-    chat = NS(say=said.append, thinking=lambda: None)
-    main_module.greet(chat, brain, env[0], text_mode=False)
-    assert said == ["좋은 저녁입니다. 부르시면 듣겠습니다."]
-    assert env[1].recent_exchanges(5) == []
-
-    broken, _ = make_claude(env, [RuntimeError("끊김")])
-    main_module.greet(chat, broken, env[0], text_mode=False)
-    assert said[-1].startswith("루온입니다. 이름을 부르시면 듣겠습니다. 다만 AI 연결에 문제가")
-
-    env[0].startup_briefing = False
-    main_module.greet(chat, broken, env[0], text_mode=True)
-    assert said[-1] == "루온입니다. 무엇을 도와드릴까요?"
-
-
-def test_persona_and_listening_level(env):
-    brain, _ = make_claude(env, [])
-    assert "집사" in brain.system and "건조한 유머" in brain.system
-    detector = UtteranceDetector()
-    quiet = np.zeros(FRAME_SAMPLES, dtype=np.int16)
-    loud = np.full(FRAME_SAMPLES, 20000, dtype=np.int16)
-    assert detector.loudness(quiet) == 0.0 and detector.loudness(loud) == 1.0
