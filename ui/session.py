@@ -127,7 +127,7 @@ class Session:
         if self.mic:
             self._cue("boot")
         if not self.local and getattr(self.config, "startup_briefing", False):
-            self._ask(main.BRIEFING_REQUEST, briefing=True)
+            self._ask(main.briefing_request(), briefing=True)
 
     def confirm(self, question):
         return self._confirm(question)
@@ -226,7 +226,7 @@ class Session:
                                     else Transcriber(self.config.stt_engine, model))
             if not self.mic:
                 return
-            self.ears = Ears(self.transcriber)
+            self.ears = Ears(self.transcriber, getattr(self.config, "speech_pause_seconds", 1.8))
             self.ears.on_frame = self._frame
             self.ears.on_transcribing = self._transcribing
         awake = time.monotonic() < self.until

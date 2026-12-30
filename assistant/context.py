@@ -63,3 +63,5 @@ class Context:
     produced: list = field(default_factory=list)
     # 스킬이 실행 도중에 사용자에게 예/아니요를 물을 때 쓴다. 물을 길이 없으면 거절로 친다.
     confirm: Callable[[str], bool] = lambda question: False
+    # 뒤에서 따로 일할 두뇌를 하나 더 만드는 방법(ctx를 받아 두뇌를 돌려준다). 없으면 맡겨 두기를 못 쓴다.
+    make_worker: Callable | None = None

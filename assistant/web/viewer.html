@@ -476,6 +476,8 @@ const VIEWS = {
   home: { yaw: -0.95, pitch: 0.4 }, front: { yaw: -Math.PI / 2, pitch: 0.04 },
   side: { yaw: 0, pitch: 0.04 }, top: { yaw: -Math.PI / 2, pitch: 1.5 },
 };
+VIEWS.back = { yaw: Math.PI / 2, pitch: 0.04 };
+VIEWS.bottom = { yaw: -Math.PI / 2, pitch: -1.2 };
 const view = { yaw: VIEWS.home.yaw - 1.1, pitch: 0.75, distance: radius * 5.2 };
 const FIT = 3.35;  // 물건 크기의 몇 배만큼 떨어져서 볼지
 let goal = { ...VIEWS.home, distance: radius * FIT };  // 시점이 부드럽게 옮겨 갈 곳
@@ -767,11 +769,74 @@ $("explode").oninput = (e) => { explode = Number(e.target.value); dirty = true; 
 $("cut").oninput = (e) => { cut = Number(e.target.value); dirty = true; };
 setTimeout(() => { $("hint").style.opacity = 0; }, 6000);
 
+// ---- 말로 조종하기 ------------------------------------------------------
+// 루온이 이 폴더의 command.js를 고쳐 쓰면, 그것을 읽어 따른다. 서버 없이 파일만으로 통한다.
+function remember(key, value) { try { sessionStorage.setItem(key, value); } catch (error) { /* 저장이 막힌 곳에서는 그냥 넘어간다 */ } }
+function recall(key) { try { return sessionStorage.getItem(key); } catch (error) { return null; } }
+const PAGE = location.pathname;
+let lastCommand = Number(recall("luonCommand:" + PAGE) || 0);
+let firstCommand = !lastCommand;
+function obey(c) {
+  if (c.reload) {  // 모양이 바뀌었다. 보던 방향 그대로 새로 읽는다.
+    remember("luonView:" + PAGE, JSON.stringify({ view: { ...view, distance: view.distance / radius }, spin, holo, showDims }));
+    location.reload();
+    return;
+  }
+  if (typeof c.spin === "boolean") { spin = c.spin; $("spin").classList.toggle("on", spin); }
+  let next = null;
+  if (c.view && VIEWS[c.view]) {
+    next = { ...VIEWS[c.view], distance: radius * FIT };
+    document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === c.view));
+  }
+  if (c.turn || c.tilt || c.zoom) {
+    const from = next || goal || view;
+    next = {
+      yaw: from.yaw + (c.turn || 0) * Math.PI / 180,
+      pitch: Math.min(1.55, Math.max(-1.2, from.pitch + (c.tilt || 0) * Math.PI / 180)),
+      distance: Math.min(radius * 30, Math.max(radius * 0.5, (from.distance || view.distance) / (c.zoom || 1))),
+    };
+    if (!c.view) document.querySelectorAll("[data-view]").forEach((b) => b.classList.remove("on"));
+  }
+  if (next) goal = next;
+  if (c.mode) setMode(c.mode === "holo");
+  if (typeof c.dims === "boolean") { showDims = c.dims; $("dims").classList.toggle("on", showDims); }
+  if (typeof c.explode === "number") { explode = c.explode; $("explode").value = explode; }
+  if (typeof c.cut === "number") { cut = c.cut; $("cut").value = cut; }
+  $("hint").style.opacity = 0;
+  dirty = true;
+}
+window.luonCommand = (c) => {
+  if (!c || typeof c.id !== "number" || c.id === lastCommand) return;
+  const stale = firstCommand;  // 화면을 열기 전에 내린 지시는 따르지 않는다
+  firstCommand = false;
+  lastCommand = c.id;
+  remember("luonCommand:" + PAGE, String(c.id));
+  if (!stale) obey(c);
+};
+setInterval(() => {
+  const script = document.createElement("script");
+  script.src = "command.js?" + Date.now();
+  script.onload = script.onerror = () => script.remove();
+  document.head.appendChild(script);
+}, 600);
+
 if (!gl) {
   $("error").style.display = "block";
 } else {
   try {
     setup();
+    try {  // 모양을 고쳐 새로 읽은 것이면, 보던 방향을 그대로 잇는다
+      const kept = JSON.parse(recall("luonView:" + PAGE) || "null");
+      sessionStorage.removeItem("luonView:" + PAGE);
+      if (kept) {
+        Object.assign(view, kept.view, { distance: kept.view.distance * radius });  // 커졌으면 그만큼 물러나서 본다
+        goal = null;
+        spin = !!kept.spin; $("spin").classList.toggle("on", spin);
+        showDims = !!kept.showDims; $("dims").classList.toggle("on", showDims);
+        if (kept.holo) setMode(true);
+        document.querySelectorAll("[data-view]").forEach((b) => b.classList.remove("on"));
+      }
+    } catch (error) { /* 저장해 둔 것이 없거나 읽지 못하면 처음 보는 방향으로 시작한다 */ }
     requestAnimationFrame(frame);
   } catch (error) {
     console.error(error);

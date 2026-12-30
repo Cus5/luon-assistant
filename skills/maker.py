@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime
 
 from assistant import cad, works
@@ -66,6 +67,11 @@ def design_3d(ctx, title, parts):
             parts = json.loads(parts)
         except json.JSONDecodeError:
             return "parts는 부품 목록이어야 합니다."
+    return build_3d(ctx, title, parts)
+
+
+def build_3d(ctx, title, parts, refresh: bool = False):
+    """설계도로 모델을 만들어 저장하고 보여 준다. refresh면 새 창을 띄우지 않고 열려 있는 화면을 새로 고친다."""
     try:
         built = cad.build_parts(parts)
     except ImportError:
@@ -89,8 +95,233 @@ def design_3d(ctx, title, parts):
         "index.html",
         note="가로 {:g} × 세로 {:g} × 높이 {:g} mm".format(*summary["size_mm"]),
     )
-    shown = works.present(ctx, meta)
+    folder = works.folder_of(ctx.config.data_path, meta)
+    if refresh and meta["slug"] in OPENED and ctx.origin == "local":
+        ctx.produced.append(meta["slug"])
+        send_view(folder, {"reload": True})
+        shown = "열려 있는 3D 화면이 새 모양으로 바뀝니다."
+    else:
+        if not (folder / "command.js").exists():
+            send_view(folder, {})
+        shown = works.present(ctx, meta)
+        if ctx.origin == "local":
+            OPENED.add(meta["slug"])
     return json.dumps({"결과": f"3D 모델을 만들어 저장했습니다. {shown}", **summary}, ensure_ascii=False)
+
+
+# ---- 3D 모델을 말로 고치고 돌려 보기 ------------------------------------------
+
+OPENED: set[str] = set()  # 이번 실행에서 화면에 띄운 3D 모델들
+_command_ids = [0]
+
+
+def send_view(folder, command: dict) -> int:
+    """3D 화면에 보낼 지시를 command.js에 쓴다. 화면은 이 파일을 1초에 한두 번 읽어 따른다."""
+    _command_ids[0] = max(_command_ids[0] + 1, int(time.time() * 1000))
+    body = json.dumps({"id": _command_ids[0], **command}, ensure_ascii=False)
+    (folder / "command.js").write_text(f"window.luonCommand && window.luonCommand({body});\n", encoding="utf-8")
+    return _command_ids[0]
+
+
+def _latest_3d(ctx, title: str = ""):
+    """이름으로 찾고, 이름이 없으면 가장 최근에 만든 3D 모델."""
+    if str(title or "").strip():
+        return works.find(ctx.config.data_path, title, "3d")
+    models = [m for m in works.all_works(ctx.config.data_path) if m["kind"] == "3d"]
+    return models[0] if models else None
+
+
+def _load_design(ctx, meta) -> list:
+    text = (works.folder_of(ctx.config.data_path, meta) / "design.json").read_text(encoding="utf-8")
+    return json.loads(text)["parts"]
+
+
+def _triple(value, name: str) -> list[float]:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return [float(value)] * 3
+    if isinstance(value, list) and len(value) == 3 and all(isinstance(v, (int, float)) for v in value):
+        return [float(v) for v in value]
+    raise ValueError(f"'{name}'은 숫자 하나나 [x, y, z] 세 숫자여야 합니다.")
+
+
+def _wrap(shape: dict, **transform) -> dict:
+    """도형을 감싸 변형(scale, rotate, move)을 덧붙인다. 원래 도형의 변형은 그대로 둔다."""
+    return {"type": "union", "children": [shape], **{k: v for k, v in transform.items() if v is not None}}
+
+
+def scale_whole(parts: list, factor: list[float]) -> list:
+    """모델 전체를 바닥 한가운데(원점)를 기준으로 키우거나 줄인다."""
+    scaled = []
+    for part in parts:
+        shape = part["shape"]
+        wrapper = (
+            shape.get("type") == "union" and len(shape.get("children", [])) == 1
+            and set(shape) <= {"type", "children", "scale"} and len(set(factor)) == 1
+        )
+        if wrapper:  # 전에 감싼 것이면 배율만 곱해, 고칠 때마다 껍질이 늘지 않게 한다
+            old = _triple(shape.get("scale", 1), "scale")
+            new_shape = _wrap(shape["children"][0], scale=[round(a * b, 5) for a, b in zip(old, factor)])
+        else:
+            new_shape = _wrap(shape, scale=factor)
+        scaled.append({**part, "shape": new_shape})
+    return scaled
+
+
+def change_part(part: dict, change: dict, center: list[float], floor: float) -> dict:
+    """부품 하나의 색, 재질, 크기, 방향, 위치를 바꾼다. 크기와 방향은 부품의 제자리에서 바뀐다."""
+    part = dict(part)
+    if isinstance(change.get("color"), str):
+        part["color"] = change["color"]
+    if change.get("material") in cad.MATERIALS:
+        part["material"] = change["material"]
+    shape = part["shape"]
+    if change.get("stretch") is not None:
+        change = {**change, "scale": change["stretch"]}
+    if "scale" in change or "rotate" in change:
+        scale = _triple(change["scale"], "scale") if "scale" in change else None
+        rotate = _triple(change["rotate"], "rotate") if "rotate" in change else None
+        if scale and any(v <= 0 for v in scale):
+            raise ValueError("'scale'은 0보다 커야 합니다.")
+        # 바닥에 놓인 부품은 바닥을 붙여 둔 채로, 떠 있는 부품은 제 가운데를 기준으로 바꾼다.
+        anchor = [center[0], center[1], 0.0 if abs(floor) < 0.5 and not rotate else center[2]]
+        shape = _wrap(_wrap(shape, move=[-v for v in anchor]), scale=scale, rotate=rotate, move=anchor)
+    if "move" in change:
+        shape = _wrap(shape, move=_triple(change["move"], "move"))
+    part["shape"] = shape
+    return part
+
+
+@skill(
+    "edit_3d",
+    "이미 만든 3D 모델을 빠르게 고친다. 전체를 키우거나 줄이고('더 크게', '절반으로', '더 길쭉하게'), "
+    "부품의 색·재질·크기·방향·위치를 바꾸거나 부품을 뺄 때 쓴다. 고치면 열려 있는 3D 화면이 그 자리에서 새 모양으로 바뀐다. "
+    "모양 자체를 새로 빚거나 부품을 더하는 일은 get_3d_design으로 설계도를 받아 design_3d로 다시 낸다. "
+    "부품 이름은 만들 때 돌려받은 이름을 쓴다(일부만 적어도 찾는다).",
+    {
+        "title": {"type": "string", "description": "모델 이름. 생략하면 가장 최근에 만든 모델"},
+        "scale": {"type": "number", "description": "전체 배율. 1.2면 20% 크게, 0.5면 절반"},
+        "stretch": {
+            "type": "array", "items": {"type": "number"},
+            "description": "방향마다 다른 배율 [가로 x, 세로 y, 높이 z]. '더 길쭉하게'면 [1, 1, 1.5]",
+        },
+        "parts": {
+            "type": "array",
+            "description": "부품별로 바꿀 것",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "고칠 부품 이름"},
+                    "color": {"type": "string", "description": "#rrggbb 색"},
+                    "material": {"type": "string", "enum": list(cad.MATERIALS)},
+                    "scale": {"type": "number", "description": "이 부품만의 배율"},
+                    "stretch": {"type": "array", "items": {"type": "number"}, "description": "이 부품의 방향별 배율 [x, y, z]"},
+                    "rotate": {"type": "array", "items": {"type": "number"}, "description": "제자리에서 돌릴 각도 [x축, y축, z축] (도)"},
+                    "move": {"type": "array", "items": {"type": "number"}, "description": "옮길 거리 [x, y, z] (mm)"},
+                    "remove": {"type": "boolean", "description": "true면 이 부품을 뺀다"},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+)
+def edit_3d(ctx, title="", scale=None, stretch=None, parts=None):
+    scale = stretch if stretch is not None else scale
+    meta = _latest_3d(ctx, title)
+    if meta is None:
+        return "고칠 3D 모델을 찾지 못했습니다. 먼저 design_3d로 만들거나 list_works로 이름을 확인하세요."
+    if scale is None and not parts:
+        return "무엇을 바꿀지(scale 또는 parts)를 정해야 합니다."
+    design = _load_design(ctx, meta)
+    try:
+        if parts:
+            sizes = {p["name"]: p for p in cad.summarize(cad.build_parts(design))["parts"]}
+            for change in parts:
+                wanted = re.sub(r"\s+", "", str(change.get("name", ""))).lower()
+                index = next(
+                    (i for i, p in enumerate(design) if re.sub(r"\s+", "", str(p.get("name", ""))).lower() == wanted), None
+                )
+                if index is None:
+                    index = next(
+                        (i for i, p in enumerate(design) if wanted and wanted in re.sub(r"\s+", "", str(p.get("name", ""))).lower()),
+                        None,
+                    )
+                if index is None:
+                    names = ", ".join(str(p.get("name")) for p in design)
+                    return f"'{change.get('name')}'이라는 부품이 없습니다. 있는 부품: {names}"
+                if change.get("remove"):
+                    del design[index]
+                    continue
+                info = sizes.get(design[index].get("name"), {"center_mm": [0, 0, 0], "size_mm": [0, 0, 0]})
+                floor = info["center_mm"][2] - info["size_mm"][2] / 2
+                design[index] = change_part(design[index], change, info["center_mm"], floor)
+            if not design:
+                return "부품을 모두 빼면 모델이 남지 않습니다."
+        if scale is not None:
+            factor = _triple(scale, "scale")
+            if any(v <= 0 for v in factor):
+                return "'scale'은 0보다 커야 합니다."
+            design = scale_whole(design, factor)
+    except ValueError as exc:
+        return f"고칠 내용에 문제가 있습니다. {exc}"
+    except cad.DesignError as exc:
+        return f"지금 설계도를 읽지 못했습니다. {exc}"
+    return build_3d(ctx, meta["title"], design, refresh=True)
+
+
+VIEW_NAMES = ("home", "front", "back", "side", "top", "bottom")
+
+
+@skill(
+    "view_3d",
+    "화면에 띄운 3D 모델을 말로 돌려 본다. '돌려 봐', '뒤쪽 보여 줘', '위에서 봐', '더 가까이', '멈춰', "
+    "'홀로그램으로', '분해해 봐', '단면 보여 줘', '치수 보여 줘' 같은 말에 쓴다. 모양은 바뀌지 않고 보는 방법만 바뀐다. "
+    "필요한 것만 적는다.",
+    {
+        "title": {"type": "string", "description": "모델 이름. 생략하면 가장 최근에 만든 모델"},
+        "view": {"type": "string", "enum": list(VIEW_NAMES), "description": "보는 방향: home(입체), front(앞), back(뒤), side(옆), top(위), bottom(아래)"},
+        "turn": {"type": "number", "description": "지금 보는 곳에서 옆으로 더 돌릴 각도(도). 양수는 왼쪽으로, 음수는 오른쪽으로"},
+        "tilt": {"type": "number", "description": "위아래로 기울일 각도(도). 양수는 위에서 내려다보는 쪽"},
+        "zoom": {"type": "number", "description": "확대 배율. 2면 두 배 가까이, 0.5면 멀리"},
+        "spin": {"type": "boolean", "description": "true면 천천히 계속 돌리고, false면 멈춘다"},
+        "mode": {"type": "string", "enum": ["real", "holo"], "description": "real(실물처럼), holo(홀로그램처럼)"},
+        "explode": {"type": "number", "description": "부품을 벌려 보는 정도. 0(붙임)~1(완전히 벌림)"},
+        "cut": {"type": "number", "description": "단면으로 잘라 보는 정도. 0(자르지 않음)~1"},
+        "dimensions": {"type": "boolean", "description": "true면 가로·세로·높이 치수를 표시한다"},
+    },
+)
+def view_3d(ctx, title="", view=None, turn=None, tilt=None, zoom=None, spin=None, mode=None,
+            explode=None, cut=None, dimensions=None):
+    meta = _latest_3d(ctx, title)
+    if meta is None:
+        return "보여 줄 3D 모델이 없습니다. 먼저 design_3d로 만드세요."
+    if ctx.origin != "local":
+        return "휴대폰에서는 화면을 손으로 돌려 보면 됩니다. 말로 돌려 보기는 컴퓨터 화면에서만 됩니다."
+    command = {}
+    if view in VIEW_NAMES:
+        command["view"] = view
+    for name, value, low, high in (("turn", turn, -170, 170), ("tilt", tilt, -90, 90), ("zoom", zoom, 0.2, 5),
+                                   ("explode", explode, 0, 1), ("cut", cut, 0, 1)):
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            command[name] = max(low, min(high, float(value)))
+    if isinstance(spin, bool):
+        command["spin"] = spin
+    if mode in ("real", "holo"):
+        command["mode"] = mode
+    if isinstance(dimensions, bool):
+        command["dims"] = dimensions
+    if not command:
+        return "어떻게 볼지(view, turn, tilt, zoom, spin, mode, explode, cut, dimensions 가운데 하나)를 정해야 합니다."
+    folder = works.folder_of(ctx.config.data_path, meta)
+    page = folder / "index.html"
+    if "luonCommand" not in page.read_text(encoding="utf-8", errors="ignore"):
+        build_3d(ctx, meta["title"], _load_design(ctx, meta))  # 예전에 만든 화면은 말을 못 알아들어 새로 만든다
+    elif meta["slug"] not in OPENED:
+        send_view(folder, {})
+        works.present(ctx, meta)
+        OPENED.add(meta["slug"])
+        time.sleep(1.5)  # 화면이 뜰 시간을 준다
+    send_view(folder, command)
+    return f"'{meta['title']}' 화면에 전했습니다. 화면을 닫아 두었다면 show_work로 다시 열어야 보입니다."
 
 
 @skill(

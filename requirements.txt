@@ -8,3 +8,5 @@ pillow
 manifold3d
 markdown
 python-pptx
+opencv-python-headless
+python-dateutil

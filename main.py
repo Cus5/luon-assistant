@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 import threading
@@ -295,12 +296,21 @@ def build(config, text_mode: bool, mute: bool):
     else:
         from assistant.ears import Ears, Transcriber
 
-        ears = Ears(Transcriber(config.stt_engine, config.whisper_model))
+        ears = Ears(Transcriber(config.stt_engine, config.whisper_model), config.speech_pause_seconds)
         chat = VoiceChat(config, ears, voice or make_voice(), ctx.timers, board, Sounds(config.sound_cues))
 
     # 두뇌는 하나고 말을 거는 곳은 여럿(컴퓨터, 휴대폰)이라, 교환대를 사이에 둔다.
     desk = Switchboard(ctx, chat)
     desk.brain = council_module.make_brain(main_member, config, memory, ctx, desk.confirm, desk.on_tool)
+
+
+    # 오래 걸리는 일을 뒤에서 맡을 두뇌. 묻고 답할 길이 없으니 확인이 필요한 일은 하지 않는다.
+    ctx.make_worker = lambda worker_ctx: council_module.make_brain(
+        main_member, worker_ctx.config, memory, worker_ctx, lambda question: False, lambda name: None
+    )
+    from assistant import watch
+
+    watch.start(ctx)
 
     print(f"주 두뇌: {main_member.label} ({main_member.model})")
     if len(members) >= 2:
@@ -332,6 +342,13 @@ BRIEFING_REQUEST = (
 )
 
 
+def briefing_request() -> str:
+    """켜질 때 AI에게 보내는 부탁. 달력이 연결돼 있으면 오늘 일정도 알려 달라고 덧붙인다."""
+    if not os.environ.get("LUON_CALENDAR_ICS", "").strip():
+        return BRIEFING_REQUEST
+    return BRIEFING_REQUEST + " 달력이 연결돼 있으니 get_calendar로 오늘 일정도 확인해, 있으면 한 문장으로 덧붙이세요(없으면 말하지 않습니다)."
+
+
 def greet(chat, brain, config, text_mode: bool) -> None:
     """켜질 때의 첫마디. 브리핑이 켜져 있으면 AI가 인사와 날씨를 전한다."""
     plain = f"{config.name}입니다. " + ("무엇을 도와드릴까요?" if text_mode else "이름을 부르시면 듣겠습니다.")
@@ -340,7 +357,7 @@ def greet(chat, brain, config, text_mode: bool) -> None:
         return
     chat.thinking()
     try:
-        chat.say(brain.ask(BRIEFING_REQUEST, log=False))
+        chat.say(brain.ask(briefing_request(), log=False))
     except Exception as exc:
         print(f"  (오류: {type(exc).__name__}: {exc})")
         chat.say(f"{plain} 다만 AI 연결에 문제가 있습니다. {describe_error(exc)}")

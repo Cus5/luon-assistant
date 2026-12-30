@@ -37,7 +37,9 @@ STATUS = {
     "failed": ("시작하지 못했어요", "설정을 확인해 주세요"),
 }
 TOOLS = {"consult_council": "여러 AI의 의견을 모으고 있어요", "get_weather": "날씨 확인 중",
-         "look_at_screen": "화면 확인 중", "read_notes": "메모 확인 중", "add_note": "메모 저장 중"}
+         "look_at_screen": "화면 확인 중", "look_at_camera": "카메라로 보는 중",
+         "get_calendar": "일정 확인 중", "check_mail": "메일 확인 중", "read_mail": "메일 읽는 중",
+         "edit_3d": "3D 모델 고치는 중", "design_3d": "3D 모델 만드는 중", "read_notes": "메모 확인 중", "add_note": "메모 저장 중"}
 
 
 class Window(Stage):

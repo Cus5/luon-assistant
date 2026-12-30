@@ -14,7 +14,8 @@
   "effort": "low",
 
   "stt_engine": "google",
-  "follow_up_seconds": 8,
+  "follow_up_seconds": 10,
+  "speech_pause_seconds": 1.8,
 
   "voice": "ko-KR-InJoonNeural",
   "voice_rate": "+6%",
