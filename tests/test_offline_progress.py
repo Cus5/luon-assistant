@@ -57,7 +57,16 @@ def test_progress_does_not_revive_a_rejected_plan_or_confuse_goals(local):
     assert text_tool("목표 진행률 그래프 만들기")[0] == "goal"
 
 
-@pytest.mark.parametrize("query", ["PC 상태", "배터리 얼마 남았어?", "컴퓨터 상태 알려 줘", "메모리 사용량"])
+def test_nonexistent_goal_number_is_answered_locally(local):
+    brain = LocalBrain(local.ctx, remote=NS(label="fake", ask=lambda q: pytest.fail("remote call")))
+    assert "목표가 없어요" in brain.ask("0번 목표 진행률")
+    assert not brain.tasks()
+
+
+@pytest.mark.parametrize("query", [
+    "PC 상태", "배터리 얼마 남았어?", "컴퓨터 상태 알려 줘", "메모리 사용량",
+    "배터리 몇 퍼센트야?", "노트북 배터리 몇 프로 남았어?", "PC 상태가 왜 이래?", "내 컴퓨터 상태 어때?",
+])
 def test_pc_health_uses_the_local_skill(local, monkeypatch, query):
     system = skill_module("system")
     monkeypatch.setattr(system, "_need_windows", lambda: None)
@@ -65,6 +74,7 @@ def test_pc_health_uses_the_local_skill(local, monkeypatch, query):
     assert "배터리 13" in local.ask(query)
     assert not local.memory.facts
     assert text_tool("배터리 수명 늘리는 방법은?") is None
+    assert text_tool("배터리 몇 퍼센트까지 충전하는 게 좋아?") is None
 
 
 def test_local_watcher_never_loads_calendar_even_when_configured(local, monkeypatch):
