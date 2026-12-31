@@ -12,6 +12,7 @@ SAMPLE_RATE = 16000
 FRAME_MS = 30
 FRAME_SAMPLES = SAMPLE_RATE * FRAME_MS // 1000
 CALIBRATION_FRAMES = 15
+MAX_PIECES = 8  # 쉬어 가며 말한 토막을 이만큼까지 한 문장으로 붙인다
 
 
 class UtteranceDetector:
@@ -25,7 +26,7 @@ class UtteranceDetector:
         self,
         start_frames: int = 3,
         end_silence_ms: int = 800,
-        max_ms: int = 15000,
+        max_ms: int = 25000,
         min_speech_ms: int = 240,
         pre_roll_ms: int = 300,
         min_threshold: float = 350.0,
@@ -143,11 +144,12 @@ class Transcriber:
 class Ears:
     """마이크를 열어 두고, 한 마디씩 글로 바꿔 돌려준다."""
 
-    def __init__(self, transcriber: Transcriber):
+    def __init__(self, transcriber: Transcriber, pause_seconds: float = 1.8):
         import sounddevice as sd
 
         self.transcriber = transcriber
         self.detector = UtteranceDetector()
+        self.set_pause(pause_seconds)
         self.queue: queue.Queue = queue.Queue()
         # 화면 표시용 고리: on_frame(소리 크기 0~1, 말소리가 들어오는 중인지), on_transcribing()
         self.on_frame = lambda level, hearing: None
@@ -173,8 +175,36 @@ class Ears:
                 break
         self.detector.reset()
 
+    def set_pause(self, seconds: float) -> None:
+        """말하다 쉬어도 한 문장으로 이어 듣는 시간(초)을 정한다.
+
+        소리가 끊기고 0.8초면 일단 한 토막으로 끊어 글로 바꾸기 시작하고, 그사이에 말이 이어지면 뒤에 붙인다.
+        그래서 이 시간을 늘려도 빨리 말하는 사람의 대답이 그만큼 늦어지지는 않는다.
+        """
+        silence = min(0.8, max(0.3, float(seconds)))
+        self.detector.end_silence_frames = int(silence * 1000) // FRAME_MS
+        self.pause_grace = max(0.0, float(seconds) - silence)
+
     def listen(self, timeout: float = 1.0) -> str | None:
-        """한 마디를 듣고 글로 돌려준다. timeout초 안에 말이 시작되지 않으면 None."""
+        """한 마디를 듣고 글로 돌려준다. timeout초 안에 말이 시작되지 않으면 None.
+
+        천천히 말하는 사람은 낱말 사이를 길게 쉰다. 한 토막을 들은 뒤 잠깐 더 기다려, 이어지는 말을 한 문장으로 붙인다.
+        """
+        heard = self._listen_once(timeout)
+        if not heard:
+            return heard
+        pieces = [heard]
+        while self.pause_grace > 0 and len(pieces) < MAX_PIECES:
+            try:
+                more = self._listen_once(self.pause_grace)
+            except ConnectionError:
+                break  # 뒤 토막을 못 바꿨어도 앞에 들은 말은 살린다
+            if not more:
+                break
+            pieces.append(more)
+        return " ".join(pieces)
+
+    def _listen_once(self, timeout: float) -> str | None:
         waited = 0.0
         while True:
             try:

@@ -52,7 +52,9 @@ class Config:
     stt_engine: str = "google"
     whisper_model: str = "small"
     # 답한 뒤 이 시간(초) 안에는 호출어 없이 이어서 말해도 듣는다.
-    follow_up_seconds: float = 8.0
+    follow_up_seconds: float = 10.0
+    # 말하다 이 시간(초)까지 쉬어도 한 문장으로 이어 듣는다. 천천히 말하는 사람이 쓰면 2.5~3으로 올린다.
+    speech_pause_seconds: float = 1.8
 
     # 입(음성 합성) 설정. tts_engine이 "edge"면 키 없이 쓰는 기본 음성(아래 voice 세 줄)으로 말한다.
     # "gemini"면 GEMINI_API_KEY로 더 사람 같은 목소리를 내고, 안 될 때만 기본 음성으로 대신한다.
@@ -80,6 +82,20 @@ class Config:
     remote: bool = True
     remote_host: str = "127.0.0.1"
     remote_port: int = 8765
+
+    # 데스크톱 창을 전체 화면으로 시작할지. F11로 작은 창과 오간다.
+    hud_fullscreen: bool = True
+
+    # 먼저 말 걸기. 배터리·디스크·메모리와 다가오는 일정을 지켜보다가 알릴 일이 생기면 먼저 말한다.
+    proactive: bool = True
+    watch_seconds: int = 60
+    # 일정 시작 몇 분 전에 알릴지(0이면 알리지 않는다). 달력 주소(LUON_CALENDAR_ICS)를 넣었을 때만 쓰인다.
+    calendar_reminder_minutes: int = 10
+    # 카메라로 보기에 쓸 카메라 번호(보통 0이 기본 웹캠).
+    camera_index: int = 0
+
+    # 루온이 키보드와 마우스를 대신 움직여 다른 프로그램을 조작해도 되는지.
+    pc_control: bool = True
 
     # 기억 설정.
     max_turns: int = 40

@@ -1,4 +1,4 @@
-"""작업물: 루온이 만들어 낸 것(3D 모델, 보고서, 그림, 웹페이지, 프로그램)을 저장하고 보여 준다.
+"""작업물: 루온이 만들어 낸 것(3D 모델, 보고서, 그림, 웹페이지, 프로그램, 발표 자료)을 저장하고 보여 준다.
 
 작업물 하나는 data/works/<이름>/ 폴더 하나다. 같은 제목으로 다시 만들면 그 폴더를 새 내용으로 바꾼다.
 """
@@ -13,7 +13,7 @@ import webbrowser
 from datetime import datetime
 from pathlib import Path
 
-KINDS = {"3d": "3D 모델", "report": "보고서", "diagram": "그림", "webpage": "웹페이지", "program": "프로그램"}
+KINDS = {"3d": "3D 모델", "report": "보고서", "diagram": "그림", "webpage": "웹페이지", "program": "프로그램", "slides": "발표 자료"}
 RESERVED = {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 10)} | {f"lpt{i}" for i in range(1, 10)}
 WEB_DIR = Path(__file__).resolve().parent / "web"
 

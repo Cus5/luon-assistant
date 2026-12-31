@@ -61,6 +61,11 @@ def load_file(path: Path, prefix: str = "jarvis_skill_") -> str | None:
     return None
 
 
+def skill_module(name: str):
+    """불러 둔 기본 스킬 파일(skills/<name>.py)의 모듈. 없으면 None."""
+    return sys.modules.get("jarvis_skill_" + name)
+
+
 def load_skills(folder: Path, prefix: str = "jarvis_skill_") -> list[str]:
     """folder 안의 모든 .py 파일을 불러온다. 실패한 파일 이름 목록을 돌려준다."""
     return [
