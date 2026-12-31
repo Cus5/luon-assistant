@@ -3,6 +3,8 @@
 이름을 부르고 말하면 듣고, 생각하고, 컴퓨터를 다루고, 목소리로 답하는 Windows용 개인 비서입니다.
 Claude, GPT, Gemini 가운데 키를 넣은 AI를 자동으로 쓰고, 어려운 질문은 여러 AI가 회의해서 답합니다.
 
+화면에서 대화하거나 API 없이 쓰려면 [데스크톱과 오프라인 사용법](LUON_DESKTOP.md)을 확인하세요.
+
 ## 설치 (처음 한 번)
 
 1. [python.org](https://www.python.org/downloads/)에서 파이썬을 설치합니다. 첫 화면의 **Add python.exe to PATH**를 꼭 체크하세요.
