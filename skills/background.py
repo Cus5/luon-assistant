@@ -13,12 +13,15 @@ from assistant.skills import skill
 
 MAX_RUNNING = 2
 KEEP = 30  # 기록으로 남겨 두는 개수
+QUESTION = "[확인 필요]"
 
 WORKER_NOTE = (
     "(사용자가 한 말이 아니라 프로그램이 보내는 알림입니다) 아래는 사용자가 뒤에서 해 두라고 맡긴 일입니다. "
-    "사용자는 지금 다른 일을 하고 있어 물어볼 수 없으니, 되묻지 말고 가장 그럴듯한 쪽으로 정해 끝까지 해내세요. "
+    "시작하기 전에 목표와 필수 정보를 점검하세요. 비용, 공개 범위, 대상, 핵심 조건이 불분명하면 추측하지 마세요. "
+    f"그 결정이 필요한 작업은 멈추고 최종 답변에 {QUESTION} 다음으로 사용자가 답할 질문 하나만 적으세요. "
+    "비밀번호나 비공개 주소를 묻지 마세요. "
     "키보드·마우스 조작과 확인이 필요한 일(지우기, 보내기, 결제)은 할 수 없습니다. "
-    "결과물은 문서나 발표 자료, 파일로 남기고, 마지막 답은 끝났을 때 소리 내어 읽어 줄 두세 문장으로 하세요: "
+    "완료했다면 결과물은 문서나 발표 자료, 파일로 남기고, 마지막 답은 끝났을 때 소리 내어 읽어 줄 두세 문장으로 하세요. "
     "무엇을 만들었고 핵심이 무엇인지.\n\n맡긴 일: "
 )
 
@@ -31,16 +34,25 @@ def _path(ctx):
     return ctx.config.data_path / "background.json"
 
 
-def _save(ctx) -> None:
-    """끝난 일의 결과를 파일에 남긴다(껐다 켜도 결과를 다시 볼 수 있게)."""
-    with _lock:
-        done = [job for job in JOBS.values() if job["state"] != "running"]
-    old = load_history(ctx)
-    seen = {(job["title"], job["started"]) for job in done}
-    rows = done + [job for job in old if (job["title"], job["started"]) not in seen]
+def _jobs(ctx, *, for_save=False):
+    """호출하는 쪽이 _lock을 잡는다. 다시 시작한 작업은 저장된 이전 상태보다 우선한다."""
+    # Keep the last saved question until the resumed task has a result.
+    now = [job for job in JOBS.values() if not for_save or job["state"] != "running"]
+    seen = {(job["title"], job["started"]) for job in now}
+    rows = now + [job for job in load_history(ctx) if (job["title"], job["started"]) not in seen]
     rows.sort(key=lambda job: job["started"], reverse=True)
-    public = [{k: v for k, v in job.items() if k != "id"} for job in rows[:KEEP]]
-    _path(ctx).write_text(json.dumps(public, ensure_ascii=False, indent=1), encoding="utf-8")
+    return rows
+
+
+def _save(ctx) -> None:
+    """다른 작업의 저장과 엇갈리지 않게 한 번에 바꾼다."""
+    rows = _jobs(ctx, for_save=True)
+    rows.sort(key=lambda j: (j["state"] == "waiting", j["started"]), reverse=True)
+    saved = [{k: v for k, v in job.items() if k != "id"} for job in rows[:KEEP]]
+    path = _path(ctx)
+    temp = path.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")
+    temp.replace(path)
 
 
 def load_history(ctx) -> list[dict]:
@@ -48,14 +60,18 @@ def load_history(ctx) -> list[dict]:
         rows = json.loads(_path(ctx).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return []
-    return rows if isinstance(rows, list) else []
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows if isinstance(row, dict)
+            and all(isinstance(row.get(key), str) for key in ("title", "started", "state", "result"))
+            and (row["state"] != "waiting" or isinstance(row.get("task"), str))]
 
 
 def worker_context(ctx):
     """뒤에서 일할 때 쓰는 ctx. 타이머와 기억은 같이 쓰고, 키보드·마우스 조작은 꺼 둔다."""
     worker = copy.copy(ctx)
     worker.config = dataclasses.replace(ctx.config, pc_control=False)
-    worker.origin = "local"
+    worker.make_worker = None
     worker.produced = []
     worker.confirm = lambda question: False
     return worker
@@ -64,15 +80,25 @@ def worker_context(ctx):
 def _work(ctx, job: dict) -> None:
     try:
         brain = ctx.make_worker(worker_context(ctx))
-        job["result"] = brain.ask(WORKER_NOTE + job["task"], log=False)
-        job["state"] = "done"
-        line = f"맡기신 {job['title']} 끝났어요. {job['result']}"
+        result = brain.ask(WORKER_NOTE + job["task"], log=False).strip()
+        if result.startswith(QUESTION):
+            state = "waiting"
+            result = result.removeprefix(QUESTION).strip() or "필요한 조건을 더 알려 주실래요?"
+            line = f"‘{job['title']}’ 작업을 잠시 멈췄어요. {result}"
+        else:
+            state = "done"
+            line = f"맡기신 {job['title']} 끝났어요. {result}"
     except Exception as exc:  # noqa: BLE001 - 무엇이 잘못돼도 사용자에게는 알려야 한다
-        job["state"] = "failed"
-        job["result"] = f"{type(exc).__name__}: {exc}"
+        state, result = "failed", type(exc).__name__
         line = f"맡기신 {job['title']}은 끝내지 못했어요. 다시 시켜 주시면 한 번 더 해 볼게요."
-    job["finished"] = datetime.now().isoformat(timespec="seconds")
-    _save(ctx)
+    with _lock:
+        job.update(state=state, result=result)
+        if state != "waiting":
+            job["finished"] = datetime.now().isoformat(timespec="seconds")
+        try:
+            _save(ctx)
+        except OSError:
+            line += " 작업 기록은 저장하지 못했어요."
     ctx.timers.announcements.put(line)
 
 
@@ -91,17 +117,20 @@ def _work(ctx, job: dict) -> None:
 def start_background_task(ctx, title, task):
     if ctx.make_worker is None:
         return "지금 방식(오프라인)에서는 일을 뒤에 맡겨 둘 수 없습니다. 지금 바로 해 주세요."
+    title = str(title).strip() or "맡긴 일"
     with _lock:
+        if any(j["title"] == title and j["state"] in {"waiting", "running"} for j in _jobs(ctx)):
+            return "같은 제목으로 진행 중이거나 답변을 기다리는 일이 있어요. 작업 목록을 확인해 주세요."
         running = [job for job in JOBS.values() if job["state"] == "running"]
         if len(running) >= MAX_RUNNING:
             names = ", ".join(job["title"] for job in running)
             return f"이미 {len(running)}가지 일을 하고 있습니다({names}). 하나가 끝난 뒤에 맡겨 주세요."
         job = {
             "id": next(_ids),
-            "title": str(title).strip() or "맡긴 일",
+            "title": title,
             "task": str(task),
             "state": "running",
-            "started": datetime.now().isoformat(timespec="seconds"),
+            "started": datetime.now().isoformat(timespec="microseconds"),
             "result": "",
         }
         JOBS[job["id"]] = job
@@ -109,7 +138,38 @@ def start_background_task(ctx, title, task):
     return f"'{job['title']}'을 뒤에서 시작했습니다. 끝나면 먼저 알려 드린다고 한 문장으로 전하고 대화를 이어 가세요."
 
 
-STATES = {"running": "하는 중", "done": "끝남", "failed": "실패"}
+STATES = {"running": "하는 중", "waiting": "답변 대기", "done": "끝남", "failed": "실패"}
+
+
+@skill(
+    "resume_background_task",
+    "사용자가 대기 중인 질문에 답하고 계속해 달라고 했을 때만 그 작업을 이어간다. 제목은 목록과 똑같이 적는다.",
+    {
+        "title": {"type": "string", "description": "답변 대기 중인 작업 제목"},
+        "answer": {"type": "string", "description": "사용자가 직접 답한 내용"},
+    },
+    ["title", "answer"],
+    confirm=lambda args: f"‘{args.get('title', '')}’ 작업을 이 답으로 이어갈까요?\n{args.get('answer', '')}",
+)
+def resume_background_task(ctx, title, answer):
+    if ctx.make_worker is None:
+        return "지금 방식에서는 뒤에 맡긴 일을 이어갈 수 없습니다."
+    if not isinstance(answer, str) or not answer.strip():
+        return "사용자의 답을 먼저 확인해 주세요."
+    with _lock:
+        matches = [j for j in _jobs(ctx) if j["state"] == "waiting" and j["title"] == title]
+        if len(matches) != 1:
+            return "답변 대기 중인 작업을 하나로 확인할 수 없어요. 작업 목록을 확인해 주세요."
+        if sum(j["state"] == "running" for j in JOBS.values()) >= MAX_RUNNING:
+            return "진행 중인 일이 하나 끝난 뒤에 이어 주세요."
+        job = matches[0]
+        if "id" not in job:
+            job["id"] = next(_ids)
+            JOBS[job["id"]] = job
+        task = f"{job['task']}\n확인한 질문\n{job['result']}\n사용자의 답\n{answer.strip()}"
+        job.update(task=task, state="running", result="")
+    threading.Thread(target=_work, args=(ctx, job), name=f"luon-job-{job['id']}", daemon=True).start()
+    return f"‘{title}’ 작업을 이어서 시작했어요."
 
 
 @skill(
@@ -119,12 +179,10 @@ STATES = {"running": "하는 중", "done": "끝남", "failed": "실패"}
 )
 def list_background_tasks(ctx):
     with _lock:
-        now = list(JOBS.values())
-    seen = {(job["title"], job["started"]) for job in now}
-    rows = now + [job for job in load_history(ctx) if (job["title"], job["started"]) not in seen]
+        rows = [job.copy() for job in _jobs(ctx)]
     if not rows:
         return "뒤에 맡겨 둔 일이 없습니다."
-    rows.sort(key=lambda job: job["started"], reverse=True)
+    rows.sort(key=lambda job: job["state"] != "waiting")
     lines = []
     for job in rows[:8]:
         line = f"- {job['title']} ({STATES.get(job['state'], job['state'])}, {job['started'][5:16].replace('T', ' ')} 시작)"
