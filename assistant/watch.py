@@ -143,12 +143,13 @@ def _upcoming(now: datetime) -> list:
     return [(e["start"], e["title"], e.get("place", "")) for e in events if not e.get("all_day")]
 
 
-def start(ctx) -> Watcher | None:
+def start(ctx, *, offline: bool = False) -> Watcher | None:
     """설정에서 끄지 않았다면 지켜보기를 시작한다."""
     import sys
 
     if not getattr(ctx.config, "proactive", True) or sys.platform != "win32":
         return None
-    watcher = Watcher(ctx)
+    # Never consult the calendar in local mode, even with credentials in the environment.
+    watcher = Watcher(ctx, upcoming=lambda now: []) if offline else Watcher(ctx)
     watcher.start()
     return watcher

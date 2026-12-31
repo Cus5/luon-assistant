@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import re
 import inspect
+import threading
 from collections import Counter
 from pathlib import Path
 
@@ -13,7 +14,8 @@ from local_tools import APPS, MEDIA, calculate, convert, date_time, text_tool, t
 
 HELP = """한 번에 여러 가지를 시키려면 ‘그리고’로 이어 주세요.
 
-목표  물리 시험 준비 → 계획 → 1번 완료
+목표  물리 시험 준비 → 계획 → 제안 수락 → 2번 완료
+어디까지 했지? · 1번 목표 진행률 · 다음 할 일 · PC 상태
 할 일  영어 단어 20개 외우기
 메모  실험 준비물 챙기기 · 메모 검색 실험
 기억  나는 아침에 집중이 잘 돼 · 기억 목록
@@ -56,6 +58,7 @@ class LocalBrain:
         self.ctx = ctx
         self.remote = remote
         self.reflection = None
+        self.used_tool = False
         if remote:
             self.label = remote.label
         self.memory = ctx.memory
@@ -196,6 +199,37 @@ class LocalBrain:
         rows = self.tasks()
         return "\n".join(f"{i}. {'[목표] ' if goal else ''}{name}" for i, name, goal in rows) or "남은 할 일이 없어요."
 
+    def _progress(self, ident=None):
+        """Report saved steps without adding tasks or accepting a plan."""
+        with self.connect() as db:
+            rows = db.execute("""
+                WITH steps AS (
+                    SELECT parent, COUNT(*) AS total, SUM(done) AS finished,
+                           MIN(CASE WHEN done=0 THEN id END) AS next_id
+                    FROM tasks WHERE parent IS NOT NULL GROUP BY parent
+                )
+                SELECT t.id, t.text, t.done, t.goal, s.total, s.finished, s.next_id, n.text
+                FROM tasks t LEFT JOIN steps s ON s.parent=t.id LEFT JOIN tasks n ON n.id=s.next_id
+                WHERE t.parent IS NULL AND
+                      ((? IS NULL AND t.done=0) OR (t.id=? AND t.goal>0))
+                ORDER BY t.id
+            """, (ident, ident)).fetchall()
+            if not rows:
+                return "해당 번호의 목표가 없어요." if ident is not None else "남은 할 일이 없어요."
+            lines = []
+            for num, title, done, goal, total, finished, next_id, step in rows:
+                label = f"{num}번 {title}"
+                if done:
+                    lines.append(f"{label} · 완료")
+                elif next_id is not None:
+                    lines.append(f"{label} · {total}단계 중 {finished}개 완료\n"
+                                 f"다음은 {next_id}번 {step.removeprefix(title + ' · ')}")
+                elif goal == 1:
+                    lines.append(f"{label} · ‘제안’에서 계획을 확인해 주세요.")
+                else:
+                    lines.append(f"{label} · 진행 중")
+            return "\n".join(lines)
+
     def _tool(self, name, args):
         self.on_tool(name)
         if name == "brief":
@@ -208,6 +242,8 @@ class LocalBrain:
             return convert(args["text"])
         if name == "tasks":
             return self._tasks()
+        if name == "progress":
+            return self._progress(args.get("id"))
         if name == "recall":
             return self.memory.as_text() if self.memory.facts else "아직 기억해 둔 내용이 없어요."
         if name in ("goal", "todo", "complete"):
@@ -248,7 +284,7 @@ class LocalBrain:
             raise ValueError("등록된 앱만 실행할 수 있어요.")
         if name == "media_control" and args["action"] not in MEDIA.values():
             raise ValueError("지원하지 않는 미디어 기능이에요.")
-        if name not in {"read_notes", "list_timers", "remember", "forget", "add_note", "media_control", "open_app"}:
+        if name not in {"read_notes", "list_timers", "remember", "forget", "add_note", "media_control", "open_app", "pc_status"}:
             raise ValueError("지원하지 않는 작업이에요.")
         result, error = run_skill(name, args, self.ctx)
         if error:
@@ -339,6 +375,7 @@ class LocalBrain:
 
     def ask(self, text):
         self.new_goal = ""
+        self.used_tool = False
         try:
             response = self._answer(text.strip())
         except ValueError as exc:
@@ -360,7 +397,7 @@ class LocalBrain:
                 self.memory.log_exchange(text, response)
             else:
                 response = self.remote.ask(text)
-            if self.reflection:
+            if self.reflection and not self.used_tool:
                 self.reflection.record(text, response)
             return response
         if self.new_goal and self.reflection:
@@ -387,11 +424,22 @@ def build_local(config, confirm, on_tool):
 
 
 class OfflineVoice:
+    def __init__(self):
+        self._stop = threading.Event()
+
+    def stop(self):
+        self._stop.set()
+
     def say(self, text):
         from assistant.voice import clean_for_speech, _speak_offline, IS_WINDOWS
         if IS_WINDOWS and text != HELP:
             try:
-                _speak_offline(clean_for_speech(text)[:550])
+                self._stop.clear()
+                line = clean_for_speech(text)[:550]
+                if "stop" in inspect.signature(_speak_offline).parameters:
+                    _speak_offline(line, stop=self._stop)
+                else:  # Older installations have a synchronous speech helper.
+                    _speak_offline(line)
             except Exception:
                 # A Korean SAPI voice may not be installed. The transcript remains available.
                 pass
