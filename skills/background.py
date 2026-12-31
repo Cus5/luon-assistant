@@ -6,6 +6,7 @@ import copy
 import dataclasses
 import itertools
 import json
+import re
 import threading
 from datetime import datetime
 
@@ -14,6 +15,7 @@ from assistant.skills import skill
 MAX_RUNNING = 2
 KEEP = 30  # 기록으로 남겨 두는 개수
 QUESTION = "[확인 필요]"
+PRIVATE_QUESTION = re.compile(r"비밀\s*번호|암호|인증\s*번호|비공개\s*주소|토큰|api.?key|API\s*키|password|secret|token|https?://|@|sk-[\w-]{8,}", re.I)
 
 WORKER_NOTE = (
     "(사용자가 한 말이 아니라 프로그램이 보내는 알림입니다) 아래는 사용자가 뒤에서 해 두라고 맡긴 일입니다. "
@@ -77,13 +79,22 @@ def worker_context(ctx):
     return worker
 
 
-def _work(ctx, job: dict) -> None:
+def _launch(ctx, job, previous=None):
+    # Capture the requester before the switchboard restores its local context.
+    snapshot = copy.copy(ctx)
+    threading.Thread(target=_work, args=(snapshot, job, previous), name=f"luon-job-{job['id']}", daemon=True).start()
+
+
+def _work(ctx, job: dict, previous=None) -> None:
+    restore = False
     try:
         brain = ctx.make_worker(worker_context(ctx))
         result = brain.ask(WORKER_NOTE + job["task"], log=False).strip()
         if result.startswith(QUESTION):
             state = "waiting"
             result = result.removeprefix(QUESTION).strip() or "필요한 조건을 더 알려 주실래요?"
+            if len(result) > 180 or PRIVATE_QUESTION.search(result):
+                result = "민감한 정보 없이 작업에 필요한 조건을 다시 알려 주실래요?"
             line = f"‘{job['title']}’ 작업을 잠시 멈췄어요. {result}"
         else:
             state = "done"
@@ -91,7 +102,13 @@ def _work(ctx, job: dict) -> None:
     except Exception as exc:  # noqa: BLE001 - 무엇이 잘못돼도 사용자에게는 알려야 한다
         state, result = "failed", type(exc).__name__
         line = f"맡기신 {job['title']}은 끝내지 못했어요. 다시 시켜 주시면 한 번 더 해 볼게요."
+        if previous:
+            restore = True
+            state, result = "waiting", previous["result"]
+            line = f"‘{job['title']}’ 작업을 이어가지 못했어요. 이전 질문을 남겨 뒀어요."
     with _lock:
+        if restore:
+            job["task"] = previous["task"]
         job.update(state=state, result=result)
         if state != "waiting":
             job["finished"] = datetime.now().isoformat(timespec="seconds")
@@ -134,11 +151,39 @@ def start_background_task(ctx, title, task):
             "result": "",
         }
         JOBS[job["id"]] = job
-    threading.Thread(target=_work, args=(ctx, job), name=f"luon-job-{job['id']}", daemon=True).start()
+    _launch(ctx, job)
     return f"'{job['title']}'을 뒤에서 시작했습니다. 끝나면 먼저 알려 드린다고 한 문장으로 전하고 대화를 이어 가세요."
 
 
-STATES = {"running": "하는 중", "waiting": "답변 대기", "done": "끝남", "failed": "실패"}
+STATES = {"running": "하는 중", "waiting": "답변 대기", "done": "끝남", "failed": "실패", "cancelled": "취소됨"}
+
+
+@skill(
+    "cancel_waiting_task",
+    "사용자가 답변 대기 중인 작업을 그만두라고 했을 때만 취소한다. 실행 중인 일에는 사용하지 않는다.",
+    {"title": {"type": "string", "description": "답변 대기 중인 작업 제목"}},
+    ["title"],
+    confirm=lambda args: f"답변을 기다리는 ‘{args.get('title', '')}’ 작업을 취소할까요?",
+)
+def cancel_waiting_task(ctx, title):
+    if ctx.make_worker is None:
+        return "지금 방식에서는 대기 중인 작업을 취소할 수 없어요."
+    with _lock:
+        matches = [j for j in _jobs(ctx) if j["state"] == "waiting" and j["title"] == title]
+        if len(matches) != 1:
+            return "해당 제목으로 답변을 기다리는 작업을 하나로 확인할 수 없어요."
+        job = matches[0]
+        if "id" not in job:
+            job["id"] = next(_ids)
+            JOBS[job["id"]] = job
+        old = job.copy()
+        job.update(state="cancelled", result="", finished=datetime.now().isoformat(timespec="seconds"))
+        try:
+            _save(ctx)
+        except OSError:
+            JOBS[job["id"]] = old
+            return "저장하지 못해서 작업을 대기 상태로 유지했어요."
+    return f"‘{title}’ 작업을 취소했어요."
 
 
 @skill(
@@ -167,8 +212,11 @@ def resume_background_task(ctx, title, answer):
             job["id"] = next(_ids)
             JOBS[job["id"]] = job
         task = f"{job['task']}\n확인한 질문\n{job['result']}\n사용자의 답\n{answer.strip()}"
+        if len(task) > 16000:
+            return "대화가 길어졌어요. 필요한 조건만 요약해 새 제목으로 맡겨 주세요."
+        previous = job.copy()
         job.update(task=task, state="running", result="")
-    threading.Thread(target=_work, args=(ctx, job), name=f"luon-job-{job['id']}", daemon=True).start()
+    _launch(ctx, job, previous)
     return f"‘{title}’ 작업을 이어서 시작했어요."
 
 

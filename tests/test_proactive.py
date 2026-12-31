@@ -178,6 +178,49 @@ def test_waiting_without_an_answer_does_not_launch_another_job(ctx, monkeypatch)
     assert not background.JOBS
 
 
+def test_retry_failure_restores_question_and_cancel_releases_title(ctx, monkeypatch):
+    monkeypatch.setattr(background, "JOBS", {})
+    ctx.make_worker = lambda child: FakeBrain(child, "[확인 필요] 장소는 어디인가요?")
+    call(ctx, "start_background_task", title="발표", task="발표 준비")
+    wait_for(ctx)
+    ctx.make_worker = lambda child: FakeBrain(child, RuntimeError("실패"))
+    call(ctx, "resume_background_task", title="발표", answer="강당")
+    assert "이전 질문" in wait_for(ctx)[0]
+    background.JOBS.clear()
+    assert "장소" in call(ctx, "list_background_tasks")
+    assert "강당" not in background.load_history(ctx)[0]["task"]
+    assert "취소했어요" in call(ctx, "cancel_waiting_task", title="발표")
+    background.JOBS.clear()
+    assert "취소됨" in call(ctx, "list_background_tasks")
+    ctx.make_worker = lambda child: FakeBrain(child)
+    assert "시작" in call(ctx, "start_background_task", title="발표", task="새 원고")
+    wait_for(ctx)
+    assert "취소했어요" not in call(ctx, "cancel_waiting_task", title="발표")
+
+
+def test_remote_origin_captured_before_switchboard_changes_and_question_filtered(ctx, monkeypatch):
+    monkeypatch.setattr(background, "JOBS", {})
+    pending = []
+    workers = []
+    ctx.origin = "remote"
+    ctx.make_worker = lambda child: workers.append(child) or FakeBrain(child, "[확인 필요] 비밀번호를 알려 주세요.")
+    class Deferred:
+        def __init__(self, target, args, **kwargs):
+            self.run = lambda: target(*args)
+
+        def start(self):
+            pending.append(self.run)
+
+    monkeypatch.setattr(background.threading, "Thread", Deferred)
+    call(ctx, "start_background_task", title="조사", task="자료 조사")
+    ctx.origin = "local"
+    pending.pop()()
+    assert workers[0].origin == "remote"
+    assert "비밀번호" not in wait_for(ctx)[0]
+    assert "비밀번호" not in call(ctx, "list_background_tasks")
+    assert "대기" in call(ctx, "list_background_tasks")
+
+
 def test_background_failure_is_reported_and_offline_mode_declines(ctx, monkeypatch):
     monkeypatch.setattr(background, "JOBS", {})
     assert "맡겨 둘 수 없습니다" in call(ctx, "start_background_task", title="x", task="y")
