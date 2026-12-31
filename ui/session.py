@@ -90,6 +90,9 @@ class Session:
         return False
 
     def _tool(self, name):
+        if self.brain:
+            # A tool result may include private mail, calendar, file or screen data.
+            self.brain.used_tool = True
         self.tool = name
         self.events.put(("refresh", ""))
 
@@ -127,7 +130,8 @@ class Session:
         if self.mic:
             self._cue("boot")
         if not self.local and getattr(self.config, "startup_briefing", False):
-            self._ask(main.briefing_request(), briefing=True)
+            request = main.briefing_request() if hasattr(main, "briefing_request") else main.BRIEFING_REQUEST
+            self._ask(request, briefing=True)
 
     def confirm(self, question):
         return self._confirm(question)
@@ -226,7 +230,10 @@ class Session:
                                     else Transcriber(self.config.stt_engine, model))
             if not self.mic:
                 return
-            self.ears = Ears(self.transcriber, getattr(self.config, "speech_pause_seconds", 1.8))
+            if hasattr(self.config, "speech_pause_seconds"):
+                self.ears = Ears(self.transcriber, self.config.speech_pause_seconds)
+            else:
+                self.ears = Ears(self.transcriber)
             self.ears.on_frame = self._frame
             self.ears.on_transcribing = self._transcribing
         awake = time.monotonic() < self.until
@@ -255,8 +262,12 @@ class Session:
             self.events.put(("ignored", heard))
 
     def _worker(self):
+        watcher = None
         try:
             self._prepare()
+            if self.local and getattr(self.config, "proactive", False):
+                from assistant import watch
+                watcher = watch.start(self.ctx, offline=True)
             next_review = time.monotonic() + 1
             while not self.stop.is_set():
                 if time.monotonic() >= next_review and self.requests.empty():
@@ -295,6 +306,8 @@ class Session:
             self.state, self.mic = "failed", False
             self.events.put(("error", f"설정과 설치 상태를 확인해 주세요. ({type(exc).__name__})"))
         finally:
+            if watcher:
+                watcher.stop.set()
             self._release()
 
     def _mic_error(self, exc):
