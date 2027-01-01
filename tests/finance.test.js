@@ -16,6 +16,7 @@ function screen(){
 test("time windows, exact amounts, selection and escape",()=>{
  const {ids,ranges,flags,document}=screen();
  assert.equal(ids.graph.children.length,7);assert.match(ids.delta.textContent,/1\.46%/);
+ assert.equal(ids.dates.children.length,7);assert.equal(ids.axis.children[0].textContent,"1,260만");
  assert.match(ids.weight.textContent,/74\.5%/);
  ranges[1].click();assert.equal(ids.graph.children.length,30);
  ids.graph.children[0].click();assert.match(ids.read.textContent,/11,720,000/);
