@@ -9,9 +9,11 @@ from __future__ import annotations
 import hashlib
 import hmac
 import html
+import inspect
 import json
 import mimetypes
 import os
+import re
 import secrets
 import sys
 import threading
@@ -29,6 +31,12 @@ LOCK_SECONDS = 300
 MAX_BODY = 64 * 1024
 CONFIRM_WAIT = 120
 POLL_WAIT = 20
+MAX_WAITING = 8  # 한 기기가 끝나지 않은 채 PC에 쌓아 둘 수 있는 요청 수
+MAX_KEYS = 500  # 기억해 두는 요청 번호 수. 넘치면 오래된 것부터 잊는다.
+MAX_STEPS = 40
+REQUEST_KEY = re.compile(r"[A-Za-z0-9_-]{16,64}\Z")  # 휴대폰이 요청마다 붙이는 번호. 같은 번호는 한 번만 처리한다.
+# 홈 화면에 설치할 때 쓰는 그림. 로그인한 기기에만 내준다.
+ICONS = {"/icon-192.png": "icon-192.png", "/icon-512.png": "icon-512.png", "/icon-maskable-512.png": "icon-maskable-512.png"}
 PASSWORD_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # 헷갈리는 글자(i, l, o, 0, 1)는 뺐다.
 # AI가 만든 웹페이지는 서버와 다른 출처로 격리해, 그 안의 스크립트가 로그인한 사용자인 척 요청하지 못하게 한다.
 SANDBOX = "sandbox allow-scripts allow-downloads allow-forms allow-modals allow-pointer-lock"
@@ -87,6 +95,14 @@ class Sessions:
             if self.items.pop(self._print(token), None) is not None:
                 self._save()
 
+    def clear(self) -> set[str]:
+        """로그인한 기기를 모두 내보내고, 내보낸 기기들의 지문을 돌려준다."""
+        with self.lock:
+            gone = set(self.items)
+            self.items = {}
+            self._save()
+        return gone
+
 
 class Job:
     """휴대폰에서 보낸 말 하나의 처리 과정. 휴대폰은 끝날 때까지 상태를 되풀이해 물어본다."""
@@ -97,35 +113,95 @@ class Job:
         self.changed = threading.Condition()
         self.version = 0
         self.status = "working"  # working → (confirm → working)* → done
+        # 화면에 보여 줄 단계: queued(차례 대기) → thinking → (tool | confirm)* → done 또는 cancelled
+        self.stage = "queued"
+        self.steps: list[dict] = [{"stage": "queued"}]
+        self.cancelled = False
+        self.released = False  # 보낸 기기가 연결을 해제했다. 그 뒤의 확인 질문은 묻지 않고 아니요로 친다.
         self.activity = ""
         self.question = ""
         self.reply = ""
         self.works: list[dict] = []
         self._answer: bool | None = None
 
-    def _update(self, **fields) -> None:
+    def _step(self, stage: str, name: str = "") -> None:
+        """단계를 적는다. 같은 일이 이어지면 줄을 늘리지 않고 횟수만 센다. self.changed를 쥔 채로 부른다."""
+        self.stage = stage
+        last = self.steps[-1]
+        if last["stage"] == stage and last.get("name", "") == name:
+            last["count"] = last.get("count", 1) + 1
+        elif len(self.steps) < MAX_STEPS:
+            self.steps.append({"stage": stage, "name": name} if name else {"stage": stage})
+
+    def begin(self) -> bool:
+        """차례가 왔을 때 부른다. 기다리는 동안 취소됐으면 False라서 두뇌에 넘기지 않는다."""
         with self.changed:
-            for key, value in fields.items():
-                setattr(self, key, value)
+            if self.cancelled:
+                return False
+            if self.stage == "queued":
+                self._step("thinking")
+                self.version += 1
+                self.changed.notify_all()
+            return True
+
+    def cancel(self) -> bool:
+        """아직 차례를 기다리는 요청만 취소한다. 이미 시작한 일은 멈추지 않는다."""
+        with self.changed:
+            if self.stage != "queued" or self.cancelled:
+                return False
+            self.cancelled = True
+            self.status, self.reply = "done", "시작하기 전에 취소했어요."
+            self._step("cancelled")
             self.version += 1
+            self.changed.notify_all()
+            return True
+
+    def release(self) -> None:
+        """이 요청을 보낸 기기가 연결을 해제했다. 기다리던 요청은 취소하고, 확인 질문은 아니요로 닫는다."""
+        if self.cancel():
+            return
+        with self.changed:
+            self.released = True
+            if self.status == "confirm" and self._answer is None:
+                self._answer = False
+            self.version += 1  # 상태를 기다리던 연결을 깨워, 로그인이 끝났음을 바로 알게 한다.
             self.changed.notify_all()
 
     def on_tool(self, name: str) -> None:
-        self._update(activity=name)
+        with self.changed:
+            self.activity = name
+            self._step("tool", name)
+            self.version += 1
+            self.changed.notify_all()
 
     def confirm(self, question: str) -> bool:
         """휴대폰 화면에 예/아니요를 띄우고 답을 기다린다. 한참 답이 없으면 아니요로 친다."""
         with self.changed:
+            if self.released:
+                return False
+            before = self.stage
             self._answer = None
             self.status, self.question = "confirm", question
+            self._step("confirm")
             self.version += 1
             self.changed.notify_all()
             self.changed.wait_for(lambda: self._answer is not None, timeout=CONFIRM_WAIT)
             answer = bool(self._answer)
+            self._answer = answer  # 시간이 지나 닫힌 질문에 늦은 답이 들어오지 못하게 한다.
             self.status, self.question = "working", ""
+            self._step(before, self.activity if before == "tool" else "")  # 답을 받았으니 하던 일로 돌아간다.
             self.version += 1
             self.changed.notify_all()
         return answer
+
+    def finish(self, reply: str, produced: list[dict]) -> None:
+        with self.changed:
+            if self.cancelled:
+                return
+            self.status, self.reply, self.works = "done", reply, produced
+            self._step("done")
+            self.version += 1
+            self.changed.notify_all()
 
     def answer(self, yes: bool, version: int) -> bool:
         with self.changed:
@@ -142,6 +218,8 @@ class Job:
             return {
                 "status": self.status,
                 "version": self.version,
+                "stage": self.stage,
+                "steps": [dict(step) for step in self.steps],
                 "activity": self.activity,
                 "question": self.question,
                 "reply": self.reply,
@@ -164,6 +242,13 @@ class Remote:
         self.password, self.password_source = load_password(self.data_dir)
         self.sessions = Sessions(self.data_dir / "remote_sessions.json")
         self.jobs: dict[str, Job] = {}
+        # (기기 지문, 요청 번호) → (작업 번호, 내용 지문). 연결이 끊겨 같은 요청이 다시 와도 한 번만 처리한다.
+        self.keys: dict[tuple[str, str], tuple[str, str]] = {}
+        self.boot = secrets.token_urlsafe(9)  # 루온을 껐다 켜면 바뀐다. 그 전의 요청 번호는 기억하지 못한다.
+        try:
+            self.gated = "begin" in inspect.signature(desk.ask_remote).parameters
+        except (TypeError, ValueError):
+            self.gated = False
         self.failures = 0
         self.locked_until = 0.0
         self.guard = threading.Lock()
@@ -222,28 +307,82 @@ class Remote:
             job = self.jobs.get(ident)
             return job if job and job.owner == Sessions._print(token) else None
 
+    def session_id(self, token: str) -> str:
+        """화면이 '같은 로그인인지' 견줄 때 쓰는 표시. 토큰이나 그 지문을 되살릴 수 없다."""
+        return hashlib.sha256(("luon-link:" + Sessions._print(token)).encode()).hexdigest()[:16]
+
     def start_job(self, text: str, token: str) -> Job:
-        job = Job(Sessions._print(token))
+        return self.submit(text, token)[0]
+
+    def submit(self, text: str, token: str, key: str = "") -> tuple[Job | None, str]:
+        """(작업, 결과). 결과는 new(새로 시작), same(같은 번호가 이미 와서 그 작업을 돌려줌),
+        gone(이미 처리했지만 결과는 정리됨), mismatch(같은 번호에 다른 내용), full(기다리는 요청이 너무 많음)."""
+        owner = Sessions._print(token)
+        mark = hashlib.sha256(text.encode()).hexdigest()
         with self.guard:
+            if key:
+                known = self.keys.get((owner, key))
+                if known is not None:
+                    if known[1] != mark:
+                        return None, "mismatch"
+                    job = self.jobs.get(known[0])
+                    return (job, "same") if job else (None, "gone")
+            if sum(1 for item in self.jobs.values() if item.owner == owner and item.status != "done") >= MAX_WAITING:
+                return None, "full"
+            job = Job(owner)
             # Never evict a pending confirmation or an active job on reconnect.
-            finished = [key for key, item in self.jobs.items() if item.status == "done"]
-            for key in finished[:-20]:
-                del self.jobs[key]
+            finished = [ident for ident, item in self.jobs.items() if item.status == "done"]
+            for ident in finished[:-20]:
+                del self.jobs[ident]
             self.jobs[job.id] = job
+            if key:
+                for old in list(self.keys)[: max(0, len(self.keys) + 1 - MAX_KEYS)]:
+                    del self.keys[old]
+                self.keys[(owner, key)] = (job.id, mark)
 
         def work():
             try:
-                reply, slugs = self.desk.ask_remote(text, job.confirm, job.on_tool)
+                if self.gated:
+                    reply, slugs = self.desk.ask_remote(text, job.confirm, job.on_tool, begin=job.begin)
+                elif job.begin():
+                    reply, slugs = self.desk.ask_remote(text, job.confirm, job.on_tool)
+                else:
+                    return
             except Exception as exc:
                 print(f"  (휴대폰 요청 처리 중 오류: {type(exc).__name__}: {exc})")
                 reply, slugs = self.describe_error(exc), []
             found = {meta["slug"]: meta for meta in works.all_works(self.data_dir)}
-            job._update(
-                status="done", reply=reply, works=[self.describe_work(found[s]) for s in slugs if s in found]
-            )
+            job.finish(reply, [self.describe_work(found[s]) for s in slugs if s in found])
 
         threading.Thread(target=work, daemon=True).start()
-        return job
+        return job, "new"
+
+    def disconnect(self, token: str, everyone: bool = False) -> None:
+        """이 기기(또는 모든 기기)의 로그인을 끝낸다. 그 기기가 맡긴 일 가운데 시작 전인 것은 취소한다."""
+        owners = {Sessions._print(token)}
+        if everyone:
+            owners |= self.sessions.clear()
+        else:
+            self.sessions.remove(token)
+        with self.guard:
+            mine = [job for job in self.jobs.values() if job.owner in owners and job.status != "done"]
+            for key in [key for key in self.keys if key[0] in owners]:
+                del self.keys[key]
+        for job in mine:
+            job.release()
+
+    def manifest(self) -> dict:
+        """안드로이드 크롬이 '홈 화면에 추가'로 앱처럼 설치할 때 읽는 설명서."""
+        return {
+            "id": "/", "name": self.config.name, "short_name": self.config.name, "lang": "ko",
+            "start_url": "/", "scope": "/", "display": "standalone", "orientation": "portrait",
+            "background_color": "#03070d", "theme_color": "#03070d",
+            "icons": [
+                {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+                {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+                {"src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+            ],
+        }
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -322,9 +461,17 @@ class Handler(BaseHTTPRequestHandler):
                 {"Content-Security-Policy": "default-src 'self' 'unsafe-inline'; frame-ancestors 'none'"},
             )
         elif url.path == "/api/me":
-            self.send_json({"signed_in": self.signed_in(), "name": self.remote.config.name})
+            me = {"signed_in": self.signed_in(), "name": self.remote.config.name}
+            if me["signed_in"]:
+                me.update(session=self.remote.session_id(self.token()), boot=self.remote.boot)
+            self.send_json(me)
         elif not self.signed_in():
             self.send_json({"error": "로그인이 필요합니다."}, 401)
+        elif url.path == "/manifest.webmanifest":
+            body = json.dumps(self.remote.manifest(), ensure_ascii=False).encode()
+            self.send(200, body, "application/manifest+json; charset=utf-8")
+        elif url.path in ICONS:
+            self.send(200, (works.WEB_DIR / ICONS[url.path]).read_bytes(), "image/png")
         elif url.path == "/api/works":
             self.send_json({"works": self.remote.list_works()})
         elif url.path == "/api/job":
@@ -389,14 +536,34 @@ class Handler(BaseHTTPRequestHandler):
         elif not self.signed_in():
             self.send_json({"error": "로그인이 필요합니다."}, 401)
         elif path == "/api/logout":
-            self.remote.sessions.remove(self.token())
+            self.remote.disconnect(self.token(), everyone=data.get("all") is True)
             self.send_json({"ok": True}, headers={"Set-Cookie": f"{COOKIE}=; Path=/; Max-Age=0"})
         elif path == "/api/ask":
             text = str(data.get("text", "")).strip()[:4000]
             if not text:
                 self.send_json({"error": "보낼 말이 비어 있습니다."}, 400)
                 return
-            self.send_json({"job": self.remote.start_job(text, self.token()).id})
+            key = data.get("key", "")
+            if type(key) is not str or (key and not REQUEST_KEY.match(key)):
+                self.send_json({"error": "요청 번호가 잘못되었습니다."}, 400)
+                return
+            job, result = self.remote.submit(text, self.token(), key)
+            if job is not None:
+                self.send_json({"job": job.id, "duplicate": result == "same"})
+            elif result == "full":
+                self.send_json({"error": "PC에서 기다리는 요청이 너무 많아요. 앞의 일이 끝난 뒤 다시 보내 주세요."}, 429)
+            elif result == "gone":
+                self.send_json({"error": "이미 PC에서 처리한 요청이에요. 다시 실행하지 않았어요.", "duplicate": True}, 409)
+            else:
+                self.send_json({"error": "같은 요청 번호에 다른 내용이 왔어요. 다시 보내 주세요."}, 409)
+        elif path == "/api/cancel":
+            job = self.remote.find_job(str(data.get("job", "")), self.token())
+            if job is None:
+                self.send_json({"error": "그 요청을 찾지 못했습니다."}, 404)
+            elif job.cancel():
+                self.send_json({"ok": True})
+            else:
+                self.send_json({"error": "이미 시작했거나 끝난 일이라 취소할 수 없어요."}, 409)
         elif path == "/api/answer":
             job = self.remote.find_job(str(data.get("job", "")), self.token())
             if job is None:
