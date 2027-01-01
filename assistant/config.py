@@ -103,6 +103,8 @@ class Config:
 
     data_dir: str = "data"
     morning_report: str = ""  # local JSON snapshot, opt in via config.local.json
+    public_digest: bool = False
+    project_folder: str = ""
 
     @property
     def data_path(self) -> Path:
