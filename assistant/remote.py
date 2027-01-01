@@ -91,7 +91,8 @@ class Sessions:
 class Job:
     """휴대폰에서 보낸 말 하나의 처리 과정. 휴대폰은 끝날 때까지 상태를 되풀이해 물어본다."""
 
-    def __init__(self):
+    def __init__(self, owner: str = ""):
+        self.owner = owner
         self.id = secrets.token_urlsafe(12)
         self.changed = threading.Condition()
         self.version = 0
@@ -126,11 +127,14 @@ class Job:
             self.changed.notify_all()
         return answer
 
-    def answer(self, yes: bool) -> None:
+    def answer(self, yes: bool, version: int) -> bool:
         with self.changed:
-            if self.status == "confirm":
-                self._answer = yes
-                self.changed.notify_all()
+            if (self.status != "confirm" or self._answer is not None or type(yes) is not bool
+                    or type(version) is not int or self.version != version):
+                return False
+            self._answer = yes
+            self.changed.notify_all()
+            return True
 
     def snapshot(self, seen: int) -> dict:
         with self.changed:
@@ -213,12 +217,18 @@ class Remote:
     def list_works(self) -> list[dict]:
         return [self.describe_work(meta) for meta in works.all_works(self.data_dir)[:50]]
 
-    def start_job(self, text: str) -> Job:
-        job = Job()
+    def find_job(self, ident: str, token: str) -> Job | None:
         with self.guard:
-            if len(self.jobs) > 20:  # 오래된 것부터 버린다.
-                for key in list(self.jobs)[:-20]:
-                    del self.jobs[key]
+            job = self.jobs.get(ident)
+            return job if job and job.owner == Sessions._print(token) else None
+
+    def start_job(self, text: str, token: str) -> Job:
+        job = Job(Sessions._print(token))
+        with self.guard:
+            # Never evict a pending confirmation or an active job on reconnect.
+            finished = [key for key, item in self.jobs.items() if item.status == "done"]
+            for key in finished[:-20]:
+                del self.jobs[key]
             self.jobs[job.id] = job
 
         def work():
@@ -319,7 +329,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"works": self.remote.list_works()})
         elif url.path == "/api/job":
             query = urllib.parse.parse_qs(url.query)
-            job = self.remote.jobs.get(query.get("id", [""])[0])
+            job = self.remote.find_job(query.get("id", [""])[0], self.token())
             if job is None:
                 self.send_json({"error": "그 요청을 찾지 못했습니다."}, 404)
                 return
@@ -327,7 +337,11 @@ class Handler(BaseHTTPRequestHandler):
                 seen = int(query.get("seen", ["-1"])[0])
             except ValueError:
                 seen = -1
-            self.send_json(job.snapshot(seen))
+            snapshot = job.snapshot(seen)
+            if not self.signed_in():
+                self.send_json({"error": "다시 로그인해 주세요."}, 401)
+                return
+            self.send_json(snapshot)
         elif url.path.startswith("/works/"):
             self.send_work(urllib.parse.unquote(url.path[len("/works/"):]))
         else:
@@ -382,13 +396,15 @@ class Handler(BaseHTTPRequestHandler):
             if not text:
                 self.send_json({"error": "보낼 말이 비어 있습니다."}, 400)
                 return
-            self.send_json({"job": self.remote.start_job(text).id})
+            self.send_json({"job": self.remote.start_job(text, self.token()).id})
         elif path == "/api/answer":
-            job = self.remote.jobs.get(str(data.get("job", "")))
+            job = self.remote.find_job(str(data.get("job", "")), self.token())
             if job is None:
                 self.send_json({"error": "그 요청을 찾지 못했습니다."}, 404)
                 return
-            job.answer(bool(data.get("yes")))
+            if not job.answer(data.get("yes"), data.get("version")):
+                self.send_json({"error": "확인 요청이 바뀌었어요. 현재 질문을 다시 확인해 주세요."}, 409)
+                return
             self.send_json({"ok": True})
         else:
             self.send_json({"error": "없는 주소입니다."}, 404)
