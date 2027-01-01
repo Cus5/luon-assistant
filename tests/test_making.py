@@ -546,7 +546,18 @@ def test_phone_is_asked_before_risky_actions_and_errors_are_explained(server):
             break
         seen = state["version"]
     assert state["status"] == "confirm" and state["question"] == "실행할까요?"
-    assert phone.json("POST", "/api/answer", {"job": job, "yes": True})[0] == 200
+    other = Phone(server.port)
+    other.json("POST", "/api/login", {"password": server.password})
+    approval = {"job": job, "yes": True, "version": state["version"]}
+    assert other.json("GET", f"/api/job?id={job}")[0] == 404
+    assert other.json("POST", "/api/answer", approval)[0] == 404
+    assert phone.json("POST", "/api/answer", dict(approval, yes="false"))[0] == 409
+    assert phone.json("POST", "/api/answer", dict(approval, version=-1))[0] == 409
+    reconnected = Phone(server.port)
+    reconnected.cookie = phone.cookie
+    assert reconnected.json("GET", f"/api/job?id={job}")[1] == state
+    assert reconnected.json("POST", "/api/answer", approval)[0] == 200
+    assert phone.json("POST", "/api/answer", approval)[0] == 409
     assert phone.finish(job)["reply"] == "실행했습니다."
 
     # 답하지 않고 두면 거절로 친다.

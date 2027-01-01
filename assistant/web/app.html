@@ -167,8 +167,8 @@ async function api(path, body) {
   };
   const response = await fetch(path, { credentials: "same-origin", ...options });
   const data = await response.json().catch(() => ({}));
-  if (response.status === 401) { show(false); throw new Error("로그인이 필요합니다."); }
-  if (!response.ok) throw new Error(data.error || "요청이 실패했습니다.");
+  if (response.status === 401) { pending(null); show(false); throw new Error("로그인이 필요합니다."); }
+  if (!response.ok) throw Object.assign(new Error(data.error || "요청이 실패했습니다."), {status:response.status});
   return data;
 }
 
@@ -236,8 +236,7 @@ function speak(text) {
   speechSynthesis.speak(words);
 }
 
-function askYesNo(job, question) {
-  return new Promise((resolve) => {
+function askYesNo(job, question, version) {
     const box = document.createElement("div"), text = document.createElement("p"), row = document.createElement("div");
     box.className = "ask";
     text.textContent = question;
@@ -250,52 +249,88 @@ function askYesNo(job, question) {
         box.querySelectorAll("button").forEach((b) => { b.disabled = true; });
         button.classList.add("on");
         mood("working", "일하는 중…");
-        await api("/api/answer", { job, yes }).catch(() => {});
-        resolve();
+        try {
+          await api("/api/answer", { job, yes, version });
+        } catch (error) {
+          if (!box.isConnected) return;
+          button.classList.remove("on");
+          add("note", error.message);
+          if (error.status !== 409) {
+            box.querySelectorAll("button").forEach((b) => { b.disabled = false; });
+            mood("asking", "승인 여부를 다시 확인해 주세요");
+          }
+        }
       };
       row.append(button);
     }
     log.append(box);
     log.scrollTop = log.scrollHeight;
     speak(question);
-  });
+    return box;
 }
 
 const ACTIVITY = { consult_council: "다른 AI들과 상의하는 중", design_3d: "3D 모델을 만드는 중", write_report: "문서를 쓰는 중",
   draw_diagram: "그림을 그리는 중", make_webpage: "웹페이지를 만드는 중", make_program: "프로그램을 만드는 중",
   run_program: "프로그램을 실행하는 중", learn_skill: "새 능력을 익히는 중" };
 
-async function send(text) {
-  if (busy || !text.trim()) return;
+// Store only a handle in this tab. Never replay the original command on a reconnect.
+const pendingKey = "luon.pending";
+function pending(value) {
+  try {
+    if (value === undefined) return sessionStorage.getItem(pendingKey);
+    if (value) sessionStorage.setItem(pendingKey, value);
+    else sessionStorage.removeItem(pendingKey);
+  } catch (_) { return null; }
+}
+
+async function send(text, resume = null) {
+  if (busy || (!resume && !text.trim())) return;
   busy = true;
   $("send").disabled = true;
-  add("me", text);
-  const waiting = add("note busy", "생각하는 중…");
+  if (!resume) add("me", text);
+  const waiting = add("note busy", resume ? "PC 작업에 다시 연결하는 중…" : "생각하는 중…");
   mood("working", "생각하는 중…");
+  let job = resume, confirmation = null;
   try {
-    const { job } = await api("/api/ask", { text });
-    let seen = -1, asked = -1;
+    if (!job) job = (await api("/api/ask", { text })).job;
+    pending(job);
+    let seen = -1, failures = 0;
     for (;;) {
-      const state = await api(`/api/job?id=${encodeURIComponent(job)}&seen=${seen}`);
+      let state;
+      try {
+        state = await api(`/api/job?id=${encodeURIComponent(job)}&seen=${seen}`);
+        if (failures) waiting.textContent = "PC에 다시 연결했어요.";
+        failures = 0;
+      } catch (e) {
+        if (!(e instanceof TypeError) || ++failures > 5) throw e;
+        waiting.textContent = "연결이 끊겼어요. PC에 다시 연결하고 있어요…";
+        await new Promise(resolve => setTimeout(resolve, Math.min(8000, 500 * 2 ** failures)));
+        continue;
+      }
+      if (seen === state.version) continue;
       seen = state.version;
+      confirmation?.remove();
+      confirmation = null;
       if (state.activity) {
         waiting.textContent = (ACTIVITY[state.activity] || "일하는 중") + "…";
         if (state.status !== "confirm") mood("working", waiting.textContent);
       }
-      if (state.status === "confirm" && asked !== state.version) {
-        asked = state.version;
-        await askYesNo(job, state.question);
+      if (state.status === "confirm") {
+        confirmation = askYesNo(job, state.question, state.version);
       } else if (state.status === "done") {
+        pending(null);
         waiting.remove();
         add("luon", state.reply);
         state.works.forEach(addWork);
-        speak(state.reply);
+        if (!resume) speak(state.reply);
         break;
       }
     }
   } catch (error) {
+    confirmation?.remove();
+    if (error.status === 404) pending(null);
     waiting.className = "note";
-    waiting.textContent = error.message || "연결이 끊겼습니다. 컴퓨터가 켜져 있는지 확인해 주세요.";
+    waiting.textContent = error instanceof TypeError ? "PC 연결을 확인하고 이 탭을 새로고침하세요. 명령을 다시 보내지 않았어요." : error.message;
   }
   mood();
   busy = false;
@@ -304,6 +339,7 @@ async function send(text) {
 
 $("talk").onsubmit = (event) => {
   event.preventDefault();
+  if (busy) return;
   const text = $("text").value;
   $("text").value = "";
   send(text);
@@ -317,6 +353,7 @@ $("loginForm").onsubmit = async (event) => {
   try {
     await api("/api/login", { password: $("password").value });
     $("password").value = "";
+    pending(null);
     show(true);
   } catch (error) {
     $("problem").textContent = error.message;
@@ -361,7 +398,11 @@ if (!Recognition || !window.isSecureContext) {
   };
 }
 
-fetch("/api/me").then((r) => r.json()).then((me) => show(me.signed_in)).catch(() => show(false));
+fetch("/api/me").then((r) => r.json()).then((me) => {
+  show(me.signed_in);
+  const job = pending();
+  if (me.signed_in && job) send("", job);
+}).catch(() => show(false));
 </script>
 </body>
 </html>
