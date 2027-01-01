@@ -247,7 +247,7 @@ class Stage:
         top, bottom = S(210), S(920)
         brain = self.s.brain
         if page == "chat":
-            self._document(self.messages[:] or [("", "새 메시지를 입력해 보세요.")], top, bottom, True)
+            self._document(self.chat_rows(), top, bottom, not self.morning_row)
         elif page == "guide":
             from local_brain import HELP
             self._document([("루온 사용법", HELP), ("단축키", "Ctrl+M  마이크 전환    ·    Ctrl+J  미니 창    ·    F11  전체 화면\n"

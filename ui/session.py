@@ -129,7 +129,8 @@ class Session:
             self.cues = Sounds(True)
         if self.mic:
             self._cue("boot")
-        if not self.local and getattr(self.config, "startup_briefing", False):
+        if (not self.local and getattr(self.config, "startup_briefing", False)
+                and not getattr(self.config, "morning_report", "")):
             request = main.briefing_request() if hasattr(main, "briefing_request") else main.BRIEFING_REQUEST
             self._ask(request, briefing=True)
 
@@ -183,6 +184,11 @@ class Session:
 
     def _ask(self, text, briefing=False):
         if not briefing:
+            if getattr(self.config, "morning_report", "") and main.squash(text) in (
+                "오늘브리핑", "오늘브리핑보여줘", "아침브리핑", "아침브리핑보여줘"
+            ):
+                self.events.put(("morning", ""))
+                return
             self.events.put(("user", text))
             if main.squash(text) in main.EXIT_WORDS:
                 self._say("다음에 또 불러 주세요.")

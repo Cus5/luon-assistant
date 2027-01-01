@@ -102,6 +102,7 @@ class Config:
     recall_turns: int = 6
 
     data_dir: str = "data"
+    morning_report: str = ""  # local JSON snapshot, opt in via config.local.json
 
     @property
     def data_path(self) -> Path:
