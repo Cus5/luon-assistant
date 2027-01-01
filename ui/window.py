@@ -97,6 +97,7 @@ class Window(Stage):
         self.c.bind("<MouseWheel>", lambda e: self.log.yview_scroll(-int(e.delta/120)*3, "units"))
         root.bind("<Escape>", lambda _: self.s.hush() or self.go("home"))
         root.bind("<F11>", lambda _: self.fullscreen())
+        root.bind("<Control-Shift-F12>", lambda _: self.s.submit("긴급 정지"))
         for key, func in (("m", self.mic), ("h", lambda: self.go("history")), ("t", lambda: self.go("timer")),
                           ("j", self.mini), ("n", lambda: self.go("notes")), ("l", lambda: self.go("chat"))):
             root.bind(f"<Control-{key}>", lambda _, fn=func: fn())
@@ -570,7 +571,11 @@ class Window(Stage):
             self.request(text)
 
     def _event(self, kind, value):
-        if kind == "morning":
+        if kind == "desk":
+            self.morning_row = ("LUON  ·  PC", value)
+            self.morning_expiry = time.monotonic() + 300
+            self.go("chat")
+        elif kind == "morning":
             self.morning_manual = True
         elif kind == "close":
             self.root.after(900,self.close)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import queue
 import threading
 import time
+from datetime import datetime
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -16,6 +17,8 @@ except ImportError:  # an older assistant package without barge-in
     speak = None
 from local_brain import LocalBrain, OfflineVoice, build_local
 from reflection import Reflection
+from .desk import Desk
+from .morning import KST
 
 
 class _LocalTranscriber:
@@ -38,6 +41,8 @@ class Session:
     def __init__(self, config, *, mic, sound, local=False):
         self.config = config
         self.local = local
+        self.offline_launch = local
+        self.desk = None
         self.mic, self.sound = mic, sound
         self.events = queue.SimpleQueue()
         self.requests = queue.Queue(maxsize=1)
@@ -57,10 +62,17 @@ class Session:
 
     def close(self):
         self.stop.set()
+        if self.desk:
+            self.desk.stop.set()
         self.mic = False
         self.decide(False)
 
     def submit(self, text):
+        if self.desk and text.strip() == "긴급 정지":
+            self.hush()
+            self.decide(False)
+            self.events.put(("notice", self.desk.pause(True)))
+            return True
         if not text.strip() or not self.brain or self.state in ("confirm", "thinking", "closing"):
             return False
         try:
@@ -73,12 +85,15 @@ class Session:
         if self.state == "confirm" and self.decision.empty():
             self.decision.put_nowait(yes is True)
 
-    def _confirm(self, question):
+    def _silent_confirm(self, question):
+        return self._confirm(question, silent=True)
+
+    def _confirm(self, question, silent=False):
         if self.stop.is_set():
             return False
         self.state = "confirm"
         self.events.put(("confirm", question))
-        if self.sound and self.voice:
+        if not silent and self.sound and self.voice:
             self._speak(question, listen=False)
         while not self.stop.is_set():
             try:
@@ -124,6 +139,9 @@ class Session:
             ledger.parent.mkdir(exist_ok=True)
             self.brain.reflection = Reflection(self.brain.db, ledger, remote)
         self.provider = self.brain.label
+        self.desk = Desk(self.config.data_path, getattr(self.ctx, "council_members", ()))
+        if not self.offline_launch and getattr(self.config, "public_digest", False):
+            threading.Thread(target=self._digest, daemon=True).start()
         if getattr(self.config, "sound_cues", False):
             from assistant.sounds import Sounds
             self.cues = Sounds(True)
@@ -133,6 +151,15 @@ class Session:
                 and not getattr(self.config, "morning_report", "")):
             request = main.briefing_request() if hasattr(main, "briefing_request") else main.BRIEFING_REQUEST
             self._ask(request, briefing=True)
+
+    def _digest(self):
+        while not self.stop.is_set():
+            if not self.desk.stop.is_set():
+                try:
+                    self.desk.book.tick(datetime.now(KST), tasks=[t[1] for t in self.brain.tasks()])
+                except Exception:
+                    self.events.put(("notice", "동향 기록을 갱신하지 못했어요."))
+            self.stop.wait(60)
 
     def confirm(self, question):
         return self._confirm(question)
@@ -184,6 +211,15 @@ class Session:
 
     def _ask(self, text, briefing=False):
         if not briefing:
+            if self.desk:
+                try:
+                    result = self.desk.command(text, self._silent_confirm, self.config, self.offline_launch)
+                except Exception:
+                    result = "이 요청을 처리하지 못했어요. 입력 형식과 연결 상태를 확인해 주세요."
+                if result is not None:
+                    self.events.put(("desk", result))
+                    self.state = "standby" if self.mic else "keyboard"
+                    return
             if getattr(self.config, "morning_report", "") and main.squash(text) in (
                 "오늘브리핑", "오늘브리핑보여줘", "아침브리핑", "아침브리핑보여줘"
             ):

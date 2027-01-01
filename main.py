@@ -280,6 +280,7 @@ def build(config, text_mode: bool, mute: bool):
     memory = Memory(config.data_path)
     ctx = Context(config, memory)
     members = council_module.make_members(config, providers)
+    ctx.council_members = members
     if len(members) >= 2:
         council_module.register_council_skill(council_module.Council(members, config))
     main_key = council_module.pick_main(config, providers)
