@@ -91,7 +91,10 @@ function render(){
  $("plot").hidden=points.length<2;
  if(points.length<2){$("read").textContent="이 기간에는 비교할 기록이 부족합니다.";return}
  const vals=points.map(p=>p[1]),lo=Math.min(...vals),hi=Math.max(...vals);
- const step=Math.max(1,Math.ceil((hi-lo)/3.5)),bottom=lo-(4*step-hi+lo)/2;
+ const raw=Math.max(unit==="KRW"?1:.01,(hi-lo)/4),base=10**Math.floor(Math.log10(raw));
+ let step=[1,1.5,2,2.5,3,4,5,6,8,10,15,20].map(x=>x*base)
+   .find(x=>x>=raw&&Math.floor(lo/x)*x+4*x>=hi);
+ const bottom=Math.floor(lo/step)*step-Math.floor((Math.floor(lo/step)*step+4*step-hi)/step/2)*step;
  const xy=points.map(([d,v])=>[600*(Date.parse(d)-Date.parse(points[0][0]))/(Date.parse(points.at(-1)[0])-Date.parse(points[0][0])),100-25*(v-bottom)/step]);
  const path=xy.map(([x,y],i)=>(i?"L":"M")+x+" "+y).join(" ");
  $("curve").setAttribute("d",path);$("shade").setAttribute("d",path+" L600 100 H0 Z");
@@ -108,8 +111,14 @@ function render(){
   $("graph").append(b);return b
  });
  const start=Date.parse(points[0][0]),duration=Date.parse(points.at(-1)[0])-start;
- for(let i=0;i<=Math.min(4,duration/86400000);i++){
-  const span=document.createElement("span");span.textContent=new Date(start+Math.round(duration/86400000*i/Math.min(4,duration/86400000))*86400000).toISOString().slice(5,10).replace("-","/");$("dates").append(span)
+ const intervals=duration/86400000;
+ const labels=intervals<=6?intervals:4;
+ $("dates").style.position="relative";$("dates").style.height="1em";
+ for(let i=0;i<=labels;i++){
+  const offset=Math.round(intervals*i/labels),span=document.createElement("span");
+  span.style.position="absolute";span.style.left=100*offset/intervals+"%";
+  span.style.transform="translateX(-50%)";
+  span.textContent=new Date(start+offset*86400000).toISOString().slice(5,10).replace("-","/");$("dates").append(span)
  }
  buttons.at(-1).click()
 }

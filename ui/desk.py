@@ -19,7 +19,7 @@ HELP = """자산 화면 · 동향 브리핑 · 동향 검색 주제 · 동향 �
 예측 평가 1 적중 근거 · 예측 검토 · 기술 후보 · 프로젝트 이어서
 AI 협업 보고서 주제 · AI 성적 · AI 평가 1 5
 쇼핑 검색 키보드 · 상품 비교 200000 키보드 · 예약 후보 30 10 15
-일정 등록 2027-05-01 15:00 60 회의 · 오늘 일정
+일정 등록 2027-05-01 15:00 60 회의 · PC 일정
 통화 메모 발신자 | 용건 · 통화 목록 · 전화 준비 번호 용건
 상품 등록 이름 | 가격 | 배송비 | 성능 | 평점 | 후기수 | AS | 단점
 상품 순위 200000 · 생활 관리 · 초안 목록 · 협업 저장
@@ -162,6 +162,8 @@ class Desk:
             with output.open("x", encoding="utf-8") as handle:
                 handle.write(self.last_team)
             return f"PC에 저장했어요. {output.name}"
+        if re.fullmatch(r"(구매 초안|예약 초안|교환 초안|환불 초안|가격 기록|상품 비교|쇼핑 검색|AI 협업) (써|만들어|알려|보여|해)\s*줘[.!?]?",text):
+            return None
         life = self.life.command(text,day,confirm)
         if life is not None:
             return life
@@ -184,7 +186,7 @@ class Desk:
             return backup(getattr(config,"project_folder",""),m[2],self.folder,m[1]=="복원",confirm)
         if m:=re.fullmatch(r"기록 (\S+) (.+)", text):
             if m[1] not in KINDS:
-                return "기록 분류  "+" · ".join(KINDS)
+                return None
             return f"#{book.add(m[1],m[2])} 저장했어요."
         if m:=re.fullmatch(r"(동향 검색|지식 검색|동향 분석) (.+)",text):
             self.last_topic=m[2]
@@ -219,7 +221,7 @@ class Desk:
                     return "겹치는 일정이 있어 등록하지 않았어요."
                 db.execute("INSERT INTO events VALUES(?,?,?)",(t.isoformat(),end.isoformat(),m[3]))
                 return "PC 일정에 등록했어요."
-            if text=="오늘 일정":
+            if text=="PC 일정":
                 return "\n".join(f"{t[11:16]} {title}" for t,title in db.execute(
                     "SELECT start,title FROM events WHERE substr(start,1,10)=? ORDER BY start",(day,))) or "등록된 일정 없음"
             if m:=re.fullmatch(r"통화 메모 (.+?)\s*\|\s*(.+)",text):
@@ -259,6 +261,6 @@ class Desk:
                     if not self.stop.is_set() and webbrowser.open(base+urllib.parse.quote(m[1])):
                         done.append(site)
                 return "검색 창 열기 요청  "+(", ".join(done) or "실패")
-        if text.startswith(("전화 준비","통화 메모","일정 등록","예약 후보","AI 협업","상품 비교","쇼핑 검색","예측 평가","AI 평가")):
+        if text.startswith(("전화 준비 ","통화 메모 ","일정 등록 ","예약 후보 ")) or text in ("AI 협업","상품 비교","쇼핑 검색","예측 평가","AI 평가"):
             return HELP
         return None

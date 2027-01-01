@@ -70,6 +70,9 @@ def test_local_only(tmp_path):
     assert "긴급" in run("통화 목록")
     assert "발신하지" in run("전화 준비 000 확인")
     assert run("안녕") is None
+    for text in ("오늘 일정","기록 좀 보여 줘","전화 준비해 줘","AI 협업이 뭐야","구매 초안 써 줘","가격 기록 알려 줘"):
+        assert run(text) is None
+    assert run("초안 목록")=="초안 없음"
 
 
 def test_compare_no_actual_service(monkeypatch):
