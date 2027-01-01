@@ -406,3 +406,101 @@ test("the install file is linked only after sign-in and the install button uses 
   installed.$("menuButton").click();
   assert.equal(installed.$("installRow").hidden, true);
 });
+
+test("전화 준비 stays on the phone: nothing is sent or stored, and the link appears only after the number is confirmed", async () => {
+  const pc = fakePc();
+  const page = await open({ pc: pc.handle });
+  const before = page.net.requests.length;
+  await page.say("전화 준비 010-1234-5678 병원 예약 변경");
+  let card = page.log.children.at(-1);
+  assert.equal(card.className, "call");
+  assert.deepEqual(card.children.slice(0, 3).map(child => child.text), ["전화 준비", "010-1234-5678", "용건: 병원 예약 변경"]);
+  assert.equal(card.all(child => child.tag === "a").length, 0, "no tel: link before the user confirms");
+  await page.tap("맞아요");
+  const [link] = card.all(child => child.tag === "a");
+  assert.deepEqual([link.text, link.href], ["전화 앱 열기", "tel:01012345678"]);
+  assert.equal(page.button("맞아요"), undefined);
+  link.onclick();
+  await page.tick();
+  assert.equal(card.isConnected, false);
+
+  await page.say("전화 준비 02-123-4567");
+  await page.tap("취소");
+  assert.equal(page.texts().at(-1), "전화 준비를 취소했어요.");
+
+  assert.equal(page.net.requests.length, before, "no request of any kind");
+  assert.deepEqual(pc.ran, []);
+  assert.equal(page.storage.has("luon.queue"), false);
+  assert.ok(![...page.storage.values()].some(value => /1234|병원/.test(value)));
+});
+
+test("전화 준비 reads Korean numbers and refuses everything else without telling the PC", async () => {
+  const pc = fakePc();
+  const page = await open({ pc: pc.handle });
+  const before = page.net.requests.length;
+  const good = [
+    ["전화 준비 010-1234-5678", "010-1234-5678", "tel:01012345678", ""],
+    ["전화준비 01012345678 택배 문의", "010-1234-5678", "tel:01012345678", "택배 문의"],
+    ["  전화 준비   010 1234 5678 3시 예약", "010-1234-5678", "tel:01012345678", "3시 예약"],
+    ["전화 준비 010.1234.5678병원", "010-1234-5678", "tel:01012345678", "병원"],
+    ["전화 준비 +82 10-1234-5678", "010-1234-5678", "tel:01012345678", ""],
+    ["전화 준비 +82-010-1234-5678 집", "010-1234-5678", "tel:01012345678", "집"],
+    ["전화 준비 011-234-5678", "011-234-5678", "tel:0112345678", ""],
+    ["전화 준비 02-123-4567 8층 관리실", "02-123-4567", "tel:021234567", "8층 관리실"],
+    ["전화 준비 02 1234 5678", "02-1234-5678", "tel:0212345678", ""],
+    ["전화 준비 031-123-4567", "031-123-4567", "tel:0311234567", ""],
+    ["전화 준비 064-1234-5678", "064-1234-5678", "tel:06412345678", ""],
+    ["전화 준비 070-1234-5678", "070-1234-5678", "tel:07012345678", ""],
+    ["전화 준비 080-123-4567", "080-123-4567", "tel:0801234567", ""],
+    ["전화 준비 0507-1234-5678", "0507-1234-5678", "tel:050712345678", ""],
+    ["전화 준비 1588-1234 카드 분실", "1588-1234", "tel:15881234", "카드 분실"],
+    ["전화 준비 010-1234-5678 #31# 눌러 보기", "010-1234-5678", "tel:01012345678", "#31# 눌러 보기"],
+  ];
+  for (const [said, shown, href, why] of good) {
+    await page.say(said);
+    const card = page.log.children.at(-1);
+    assert.equal(card.className, "call", said);
+    assert.equal(card.children[1].text, shown, said);
+    assert.equal(card.children[2].text, why ? "용건: " + why : "이 번호가 맞나요? 번호와 용건은 PC로 보내지 않아요.", said);
+    await page.tap("맞아요", card);
+    assert.equal(card.all(child => child.tag === "a")[0].href, href, said);
+    assert.match(href, /^tel:\d+$/);
+  }
+  const bad = [
+    "전화 준비", "전화 준비 해 줘", "전화준비해줘 01012345678", "전화 준비 112", "전화 준비 119 불이야", "전화 준비 010-1234-567",
+    "전화 준비 010-1234-56789", "전화 준비 *123#", "전화 준비 010-1234-5678#9", "전화 준비 010-1234-5678,,123", "전화 준비 010-1234-5678;ext=1",
+    "전화 준비 *67 010-1234-5678", "전화 준비 +1 202 555 0100", "전화 준비 +44 20 7946 0958", "전화 준비 060-700-1234", "전화 준비 0012345678",
+    "전화 준비 010-1234-5678x22", "전화 준비 tel:01012345678", "전화 준비 엄마", "전화 준비 010-1234 +82 5678", "전화 준비 ０１０-1234-5678",
+  ];
+  for (const said of bad) {
+    const cards = page.log.all(child => child.tag === "a").length;
+    await page.say(said);
+    assert.equal(page.kinds().at(-1), "note", said);
+    assert.ok(page.texts().at(-1).includes("PC로 보내지 않았어요"), said);
+    assert.equal(page.log.all(child => child.tag === "a").length, cards, said);
+  }
+  assert.equal(page.net.requests.length, before, "nothing above reached the PC");
+  assert.deepEqual(pc.ran, []);
+
+  // "전화 준비"로 시작하면 번호가 없어도 PC로 보내지 않는다. 그 말로 시작하지 않는 말은 평소처럼 PC로 간다.
+  await page.say("전화 준비물 챙기는 법 알려 줘");
+  assert.deepEqual(pc.ran, []);
+  await page.say("내일 준비물 챙기는 법 알려 줘");
+  await page.say("010-1234-5678 번호 메모해 줘");
+  assert.deepEqual(pc.ran, ["내일 준비물 챙기는 법 알려 줘", "010-1234-5678 번호 메모해 줘"]);
+});
+
+test("전화 준비 works while the PC is unreachable or busy with another request", async () => {
+  const pc = fakePc({ states: [] });
+  const page = await open({ pc: pc.handle });
+  await page.say("오래 걸리는 일");  // 끝나지 않는 요청
+  assert.equal(page.$("send").disabled, true);
+  const before = page.net.requests.length;
+  await page.say("전화 준비 010-1234-5678");
+  assert.equal(page.log.children.at(-1).className, "call");
+  assert.equal(page.$("text").value, "");
+  page.net.down = true;
+  await page.say("전화 준비 1588-1234");
+  assert.equal(page.log.children.at(-1).children[1].text, "1588-1234");
+  assert.equal(page.net.requests.length, before);
+});
