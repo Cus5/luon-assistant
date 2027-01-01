@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import queue
+import sqlite3
 import sys
 import time
 import tkinter as tk
@@ -14,6 +15,7 @@ from PIL import Image, ImageChops, ImageTk
 from .icons import glyph, panel
 from .orb import INK, Orb, backdrop
 from .stage import Stage
+from .morning import KST, claim_day, read_report
 from local_brain import HELP
 
 WHITE = "#f4f6ff"
@@ -85,6 +87,9 @@ class Window(Stage):
         self.hovered, self.tip_job = None, None
         self.actions, self.timers = [], []
         self.last_poll = 0.
+        self.morning_day = self.morning_row = None
+        self.morning_manual = False
+        self.morning_poll = self.morning_expiry = 0.
         self.entry_hint = ""
         self.c.bind("<Button-1>", self._click)
         self.c.bind("<Motion>", self._hover)
@@ -224,6 +229,8 @@ class Window(Stage):
     def go(self, page):
         if self.question:
             return
+        if page != "chat":
+            self.morning_row = None
         if self.compact:
             self.mini()
         self.drafts[self.page] = self.entry.get()
@@ -380,7 +387,7 @@ class Window(Stage):
         if page == "chat":
             self._orb(344,91,50)
             self.button(408,91,"copy",self.copy,"마지막 답변 복사")
-            self._document(self.messages[:] or [("","새 메시지를 입력해 보세요.")],136,428,True)
+            self._document(self.chat_rows(),136,428,not self.morning_row)
             for x,icon,text,target in ((76,"note","메모","notes"),(193,"timer","타이머","timer"),(339,"check","목표와 학습","tasks")):
                 self.pill(x,461,148 if x==339 else 106,text,lambda p=target:self.go(p),icon)
         elif page == "guide":
@@ -563,7 +570,9 @@ class Window(Stage):
             self.request(text)
 
     def _event(self, kind, value):
-        if kind == "close":
+        if kind == "morning":
+            self.morning_manual = True
+        elif kind == "close":
             self.root.after(900,self.close)
         elif kind == "confirm":
             if self.compact:
@@ -585,6 +594,7 @@ class Window(Stage):
             if self.page in ("tasks","notes","history"):
                 self.layout = None
         elif kind != "wake":
+            self.morning_row = None
             self.ignored = self.greeting = ""
             clock = datetime.now().strftime("%H:%M")
             label = {"user":"나  "+clock, "error":"알림","alarm":"타이머  "+clock}.get(kind,self.name+"  "+clock)
@@ -597,6 +607,37 @@ class Window(Stage):
                     self.go(self.talk)
             self.layout = None
 
+    def chat_rows(self):
+        if self.morning_row:
+            return [self.morning_row]
+        return self.messages[:] or [("", "새 메시지를 입력해 보세요.")]
+
+    def _morning(self, now):
+        if self.morning_row and now >= self.morning_expiry:
+            self.morning_row = self.last_doc = self.layout = None
+            self.last_render = None
+        if self.question or (not self.morning_manual and now < self.morning_poll):
+            return
+        self.morning_poll = now + 1
+        source = getattr(self.s.config, "morning_report", "")
+        if not source or not self.s.brain or self.root.state() != "normal":
+            return
+        clock = datetime.now(KST)
+        due = clock.hour >= 8 and self.morning_day != clock.date()
+        if due:
+            try:
+                due = claim_day(self.s.config.data_path, clock)
+            except (OSError, sqlite3.Error):
+                self.morning_poll = now + 30
+                self.show("브리핑 표시 날짜를 저장하지 못했어요.")
+                return
+            self.morning_day = clock.date()
+        if due or self.morning_manual:
+            self.morning_manual = False
+            self.morning_row = ("아침 브리핑  ·  읽기 전용", read_report(source, clock))
+            self.morning_expiry = now + 60
+            self.go("chat")
+
     def tick(self):
         now = time.monotonic()
         while True:
@@ -604,6 +645,7 @@ class Window(Stage):
                 self._event(*self.s.events.get_nowait())
             except queue.Empty:
                 break
+        self._morning(now)
         if self.layout != (self.page,self.compact,self.s.mic,self.s.provider,self.question):
             self.draw()
         if self.question and self.staged:
