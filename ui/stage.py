@@ -29,6 +29,17 @@ HINTS = {"home": "{name}에게 물어보세요", "chat": "메시지 입력", "no
 @lru_cache(maxsize=2)
 def stage_glow(width, height, radius, clear_from):
     """The orb's light, fading to plain ink before the text column so the input widgets sit on a flat colour."""
+    # Only the diffuse background is sampled at lower resolution. Never allocate
+    # full-screen float grids on high-DPI displays.
+    scale = min(1., 600 / max(width, height))
+    if scale < 1:
+        w, h = max(1, round(width*scale)), max(1, round(height*scale))
+        small = _gradient(w, h, radius*scale, clear_from*scale-1)
+        return small.resize((width,height), Image.Resampling.BILINEAR)
+    return _gradient(width, height, radius, clear_from)
+
+
+def _gradient(width, height, radius, clear_from):
     light = np.asarray(backdrop(width, height, radius), dtype="f")
     ink = np.array([int(INK[i:i + 2], 16) for i in (1, 3, 5)], dtype="f")
     keep = np.clip((clear_from - np.arange(width, dtype="f")) / max(1, radius * .9), 0, 1)[None, :, None]
