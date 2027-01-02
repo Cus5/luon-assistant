@@ -125,6 +125,8 @@ class Session:
         else:
             chat, remote, self.ctx = built[:3]
             self.voice = chat.voice
+            if hasattr(self.voice, "on_notice"):  # 고른 목소리 대신 다른 목소리로 바뀌면 화면에 알린다
+                self.voice.on_notice = lambda message: self.events.put(("notice", message))
             if hasattr(remote, "ask_remote"):
                 # In the phone-enabled build the switchboard owns the lock and callbacks.
                 # Leave its routing intact when the phone is the active requester.

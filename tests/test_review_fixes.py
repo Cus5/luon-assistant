@@ -474,3 +474,23 @@ def test_particles_follow_the_last_sound():
     assert [josa(w, "을", "를") for w in ("숙제", "운동", "빨래 돌리기", "report")] == ["를", "을", "를", "을"]
     assert [josa(w, "으로", "로") for w in ("아침 준비", "공부 장소", "서울", "집")] == ["로", "로", "로", "으로"]
     assert josa("루온", "이에요", "예요") == "이에요" and josa("루나", "이에요", "예요") == "예요"
+
+
+def test_voice_tells_the_screen_when_it_falls_back(monkeypatch):
+    from assistant import voice as voice_module
+
+    monkeypatch.setattr(voice_module, "IS_WINDOWS", True)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    notices = []
+    speaker = voice_module.Voice(engine="gemini")
+    speaker.on_notice = notices.append
+    quota = type("Quota", (Exception,), {"code": 429})
+
+    def no_gemini(self, text):
+        raise quota("한도")
+
+    monkeypatch.setattr(voice_module.Voice, "_say_gemini", no_gemini)
+    monkeypatch.setattr(voice_module.Voice, "_say_edge", lambda self, text: None)
+    speaker.say("안녕하세요")
+    speaker.say("또 안녕하세요")                       # 쉬는 동안에는 Gemini를 다시 부르지 않고, 알림도 되풀이하지 않는다
+    assert notices == ["Gemini 음성 사용 한도 · 기본 음성으로 전환합니다."]
