@@ -15,6 +15,8 @@ from PIL import Image, ImageChops, ImageTk
 from .icons import glyph, panel
 from .orb import INK, Orb, backdrop
 from .stage import Stage
+from .shop_canvas import ShopCanvas
+from assistant import shop as shopping
 from .morning import KST, claim_day, read_report
 from local_brain import HELP
 
@@ -42,6 +44,8 @@ TOOLS = {"consult_council": "여러 AI의 의견을 모으고 있어요", "get_w
          "look_at_screen": "화면 확인 중", "look_at_camera": "카메라로 보는 중",
          "get_calendar": "일정 확인 중", "check_mail": "메일 확인 중", "read_mail": "메일 읽는 중",
          "edit_3d": "3D 모델 고치는 중", "design_3d": "3D 모델 만드는 중", "read_notes": "메모 확인 중", "add_note": "메모 저장 중"}
+
+TOOLS.update(show_products="상품 페이지를 읽는 중", show_product_detail="상품 여는 중")
 
 
 class Window(Stage):
@@ -87,6 +91,8 @@ class Window(Stage):
         self.hovered, self.tip_job = None, None
         self.actions, self.timers = [], []
         self.last_poll = 0.
+        self.shop = None
+        shopping.BOARD.attached = True
         self.morning_day = self.morning_row = None
         self.morning_manual = False
         self.morning_poll = self.morning_expiry = 0.
@@ -580,6 +586,8 @@ class Window(Stage):
         elif kind == "close":
             self.root.after(900,self.close)
         elif kind == "confirm":
+            if self.shop:
+                self.shop.close()   # 확인 질문은 이 화면 아래에 있다
             if self.compact:
                 self.mini()
             self.question = value
@@ -643,6 +651,18 @@ class Window(Stage):
             self.morning_expiry = now + 60
             self.go("chat")
 
+    def _shopping(self, kind, value):
+        """물건 찾기 화면을 띄우거나(show), 하나를 크게 보이거나(detail), 비교표로 돌아간다(back)."""
+        if kind == "show":
+            if self.compact:
+                self.mini()
+            if self.shop:
+                self.shop.show(value)
+            else:
+                self.shop = ShopCanvas(self, value)
+        elif self.shop:
+            self.shop.detail(value) if kind == "detail" else self.shop.back()
+
     def tick(self):
         now = time.monotonic()
         while True:
@@ -650,9 +670,14 @@ class Window(Stage):
                 self._event(*self.s.events.get_nowait())
             except queue.Empty:
                 break
+        order = shopping.BOARD.take()
+        if order:
+            self._shopping(*order)
         self._morning(now)
         if self.layout != (self.page,self.compact,self.s.mic,self.s.provider,self.question):
             self.draw()
+        if self.shop:
+            self.shop.hold()   # 다시 그리면 새 위젯이 이 화면 위로 올라온다
         if self.question and self.staged:
             self._animate(now)
         if not self.question:

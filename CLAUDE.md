@@ -34,6 +34,8 @@ Windows에서 도는 개인 음성 비서. 이름("루온")을 부르면 듣고,
   thermostat*Setpoint)만 다룬다. 세탁기 같은 가전의 '시작'은 기기별이라 장면(run_home_scene)으로 우회한다.
 - 설계도의 `shape`와 `use_learned_skill`의 `arguments`는 속성을 정해 두지 않은 객체다. Gemini가 주 두뇌일 때 이런 도구 정의를
   거부할 수 있다(확인 못 함). 거부하면 `assistant/brain_openai.py`의 `_build_tools`에서 그 두 항목만 문자열로 바꿔 보낸다.
+- 물건 찾기는 꾸며 낸 페이지로 검사했고, 실제 쇼핑몰 상품 페이지 네 쪽을 읽어 화면에 띄워 보았다. 쇼핑몰에 따라 읽기를 거절하는 곳이
+  있다(거절당하면 "읽지 못한 곳"으로 알린다). 실제 AI가 검색한 뒤 `show_products`를 부르는 흐름은 아직 돌려 보지 못했다.
 
 ## 구조
 
@@ -51,6 +53,9 @@ Windows에서 도는 개인 음성 비서. 이름("루온")을 부르면 듣고,
 - `skills/home.py` — 집 안 기기 조종 스킬(`control_device`, `list_devices`, `run_home_scene`, `unlock_door`).
 - `check_home.py` / `스마트홈-확인.bat` — 스마트싱스 연결이 되는지(토큰·유료·기기 목록) 더블클릭으로 확인하는 작은 도구. 비밀번호는 띄우지 않는다.
 - `skills/maker.py` — 3D 모델, 보고서, 그림, 웹페이지, 프로그램을 만드는 스킬. `skills/learning.py` — 스스로 스킬을 만들어 설치하는 스킬.
+- `assistant/shop.py` — 물건 찾기. 쇼핑몰 상품 페이지의 공개 표식(og 태그, JSON-LD)과 보이는 글에서 이름·값·사진을 읽는다.
+  찾은 것은 `BOARD`에 올려 두고 창이 가져가 그린다. `skills/shopping.py` — `show_products`, `show_product_detail` 스킬.
+  `ui/shop_canvas.py` — 사진 비교표와 하나를 골랐을 때의 화면(전체 화면, 작은 창).
 - `assistant/memory.py` — 장기 기억(`data/memory.json`)과 지난 대화(`data/history.jsonl`).
 - `skills/*.py` — `@skill`로 등록하는 능력들. 파일을 추가하면 자동으로 불러온다. 루온이 스스로 만든 것은 `data/skills/*.py`에 쌓인다.
 - 설정은 `config.json`(기본값) 위에 `config.local.json`(사용자 것, 커밋 안 함)을 덮어쓴다.
@@ -69,5 +74,8 @@ Windows에서 도는 개인 음성 비서. 이름("루온")을 부르면 듣고,
 - 스마트싱스 토큰은 비밀이다(`.env`, 커밋 금지). 집 안 기기 조종은 로그인한 사람이 집을 조종하는 문이므로,
   되돌리기 어렵거나 안전과 관련된 동작(문 잠금 풀기 등)은 `confirm=`으로 실행 전에 묻는다. 토큰이나 기기 목록을
   외부로 보내지 않는다.
+- 물건 찾기는 AI가 준 주소를 이 컴퓨터가 직접 연다. `assistant/shop.py`의 `safe_url`이 이 컴퓨터와 집 안 기기의 주소를 막으니
+  이를 거치지 않고 가져오는 길을 만들지 않는다. 값과 사진은 페이지에서 읽은 것만 보여 주고, 못 읽은 칸은 지어내지 않는다.
+  상품 사진은 화면에만 쓰고 저장하지 않는다. 결제, 장바구니, 로그인은 하지 않고 쇼핑몰을 브라우저로 열어 주기만 한다.
 - 문서와 그림 틀(`assistant/web/page.html`)은 스크립트를 모두 막는다. AI가 쓴 내용이 그대로 들어가기 때문이다.
 - `.bat` 파일은 UTF-8, CRLF 줄바꿈이어야 한다(`.gitattributes`가 맞춰 준다). 괄호 블록 안에서 `echo`에 괄호를 쓰지 않는다.
