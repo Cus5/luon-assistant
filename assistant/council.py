@@ -57,17 +57,21 @@ def available_providers() -> list[str]:
     return found
 
 
+AI_TIMEOUT = 240.0
+
+
 def make_client(provider: str):
     if provider == "claude":
         import anthropic
 
-        return anthropic.Anthropic(timeout=90.0)
+        # 답이 다 만들어져야 돌아오므로, 긴 글이나 설계도를 쓰는 데 걸리는 시간만큼 기다린다. 다시 해 보기는 한 번만.
+        return anthropic.Anthropic(timeout=AI_TIMEOUT, max_retries=1)
     import openai
 
     if provider == "gpt":
-        return openai.OpenAI(timeout=90.0)
+        return openai.OpenAI(timeout=AI_TIMEOUT, max_retries=1)
     key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-    return openai.OpenAI(api_key=key, base_url=GEMINI_BASE_URL, timeout=90.0)
+    return openai.OpenAI(api_key=key, base_url=GEMINI_BASE_URL, timeout=AI_TIMEOUT, max_retries=1)
 
 
 def make_members(config: Config, providers: list[str]) -> list[Member]:

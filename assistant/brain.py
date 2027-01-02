@@ -301,7 +301,11 @@ class ClaudeBrain(BaseBrain):
 
             # end_turn, max_tokens 등: 지금까지 나온 글을 답으로 삼는다.
             text = "".join(b.text for b in response.content if _block_type(b) == "text").strip()
-            if not text:
+            if any(_block_type(b) == "tool_use" for b in response.content):
+                # 길이 한도에 걸려 도구를 부르다 만 답. 그대로 남기면 짝 없는 도구 호출 때문에 다음 요청이 모두 거절된다.
+                text = (text + " " if text else "") + "만들 것이 너무 길어서 중간에 끊겼습니다. 조금 나눠서 다시 시켜 주세요."
+                self.messages.append({"role": "assistant", "content": text})
+            elif not text:
                 text = "죄송합니다, 답을 만들지 못했습니다."
                 self.messages.append({"role": "assistant", "content": text})
             else:

@@ -62,7 +62,7 @@ def _remove(path: str) -> None:
         pass
 
 
-def _play_mp3(path: str, stop: threading.Event | None = None) -> None:
+def _play_mp3(path: str, stop: threading.Event | None = None, started=None) -> None:
     """Windows에 기본으로 들어 있는 재생 기능(MCI)으로 mp3를 재생한다. stop이 켜지면 바로 멈춘다."""
     import ctypes
 
@@ -77,6 +77,8 @@ def _play_mp3(path: str, stop: threading.Event | None = None) -> None:
     send(f'open "{path}" type mpegvideo alias {alias}')
     try:
         send(f"play {alias}")
+        if started:
+            started()  # 소리가 실제로 나기 시작했다. 여기까지 못 오면 다른 목소리로 대신할 수 있다.
         mode = ctypes.create_unicode_buffer(32)
         while not (stop and stop.is_set()):
             winmm.mciSendStringW(f"status {alias} mode", mode, len(mode), None)
@@ -297,8 +299,7 @@ class Voice:
                     raise item
                 try:
                     if not self._stop.is_set():
-                        self.playing.set()
-                        _play_mp3(item, self._stop)
+                        _play_mp3(item, self._stop, self.playing.set)
                 finally:
                     _remove(item)
         finally:

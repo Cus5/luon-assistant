@@ -127,7 +127,13 @@ class Config:
 def _apply(config: Config, path: Path) -> None:
     if not path.exists():
         return
-    raw = json.loads(path.read_text(encoding="utf-8-sig"))
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path.name} 파일의 {exc.lineno}번째 줄 근처에 잘못 적힌 곳이 있어요. "
+                         "쉼표나 따옴표가 빠지거나 남지 않았는지 확인해 주세요.") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path.name} 파일은 중괄호로 묶은 설정이어야 해요.")
     known = {f.name for f in fields(Config)}
     for key, value in raw.items():
         if key not in known:
@@ -135,8 +141,15 @@ def _apply(config: Config, path: Path) -> None:
         current = getattr(config, key)
         if isinstance(current, dict) and isinstance(value, dict):
             current.update(value)  # 일부만 적어도 나머지는 기본값이 남는다.
-        else:
-            setattr(config, key, value)
+            continue
+        if isinstance(current, list) and isinstance(value, str):
+            value = [value]  # "wake_words": "루온"처럼 하나만 적은 경우. 그대로 두면 글자 하나하나가 호출어가 된다.
+        elif isinstance(current, (int, float)) and not isinstance(current, bool) and isinstance(value, str):
+            try:
+                value = type(current)(float(value))  # "follow_up_seconds": "10"처럼 따옴표를 붙인 숫자
+            except ValueError:
+                raise ValueError(f"{path.name}의 {key}에는 숫자를 적어야 해요.") from None
+        setattr(config, key, value)
 
 
 def load_config(path: Path | None = None) -> Config:

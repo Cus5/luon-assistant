@@ -122,6 +122,7 @@ class Transcriber:
 
             self._sr = sr
             self._recognizer = sr.Recognizer()
+            self._recognizer.operation_timeout = 8  # 연결이 멎으면 '알아듣는 중'에서 끝없이 기다리게 된다
         else:
             raise ValueError(f"stt_engine은 google 또는 whisper여야 합니다: {engine}")
 
@@ -138,7 +139,7 @@ class Transcriber:
             return self._recognizer.recognize_google(data, language="ko-KR").strip()
         except sr.UnknownValueError:
             return ""
-        except sr.RequestError as exc:
+        except (sr.RequestError, OSError) as exc:
             raise ConnectionError(f"음성 인식 서버에 연결하지 못했습니다: {exc}") from exc
 
 

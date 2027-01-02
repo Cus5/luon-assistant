@@ -259,3 +259,147 @@ def test_opening_a_garage_door_asks_first(tmp_path, monkeypatch):
     ctx.confirm = lambda question: True
     run(ctx, "control_device", device="차고", action="open")
     assert fake.commands[-1][0] == "d1" and "open" in json.dumps(fake.commands[-1][1])
+
+
+# ---- 두뇌와 대화 ----------------------------------------------------------------
+
+
+def test_only_a_clear_yes_counts_as_yes():
+    from main import is_yes
+
+    for yes in ("네", "네, 해 주세요.", "응 그래", "예", "좋아요", "그래 진행해", "해줘", "부탁해요", "OK", "그럼요"):
+        assert is_yes(yes), yes
+    for no in ("잘 모르겠네", "필요 없겠네요", "지금은 안 되겠네", "그래도 안 하는 게 좋겠어", "나중에 해줘", "예전 그대로 둬",
+               "응답 없음", "아니 하지 마", "음... 글쎄", "네가 알아서 하지 말고", "어떻게 해?", "", "오늘 날씨 좋네요", "잠깐만", "네?", "어?", "어 글쎄"):
+        assert not is_yes(no), no
+
+
+def test_stop_talking_phrase_no_longer_quits_the_program():
+    import main
+
+    assert main.squash("이제 그만") not in main.EXIT_WORDS and main.squash("종료해 줘") in main.EXIT_WORDS
+
+
+def test_offline_reader_leaves_requests_and_questions_to_the_ai():
+    from local_tools import text_tool
+
+    for text in ("할 일 알려줘", "목표 보여줘", "메모 지워줘", "기억 지워줘", "방금 말한 거 메모해줘", "7시 30분 알림 맞춰줘",
+                 "할 일 뭐 남았지", "할 일 목록 보여줘", "메모 목록 보여줘", "목표 삭제해줘", "아까 말한 거 기억해줘",
+                 "내일 아침 7시 30분 알림", "오후 3시 10분 타이머"):
+        assert text_tool(text) is None, text
+    assert text_tool("할 일 영어 단어 20개 외우기") == ("todo", {"text": "영어 단어 20개 외우기"})
+    assert text_tool("메모 실험 준비물 챙기기") == ("add_note", {"text": "실험 준비물 챙기기"})
+    assert text_tool("메모 내일 동생한테 사진 보여줘") == ("add_note", {"text": "내일 동생한테 사진 보여줘"})
+    assert text_tool("우유 사기 메모해줘") == ("add_note", {"text": "우유 사기"})
+    assert text_tool("25분 타이머") == ("set_timer", {"seconds": 1500, "label": "타이머"})
+    assert text_tool("라면 3분 타이머 맞춰줘") == ("set_timer", {"seconds": 180, "label": "라면"})
+    assert text_tool("메모 검색 실험") == ("read_notes", {"term": "실험"})
+
+
+def test_reply_cut_off_while_calling_a_tool_leaves_a_usable_history(ctx):
+    from assistant.brain import ClaudeBrain
+
+    block = lambda **fields: NS(**fields)  # noqa: E731
+    cut = NS(stop_reason="max_tokens", content=[block(type="text", text="네, 만들어 보겠습니다."),
+                                                 block(type="tool_use", id="t1", name="make_webpage", input={})])
+    fine = NS(stop_reason="end_turn", content=[block(type="text", text="안녕하세요.")])
+    answers = [cut, fine]
+    sent = []
+
+    def create(**request):
+        sent.append(json.loads(json.dumps(request["messages"], default=lambda o: vars(o))))
+        return answers.pop(0)
+
+    brain = ClaudeBrain(NS(messages=NS(create=create)), ctx.config, ctx.memory, ctx, lambda question: False, model="m")
+    first = brain.ask("웹페이지 만들어 줘")
+    assert "끊겼습니다" in first and "만들어 보겠습니다" in first
+    assert brain.ask("안녕") == "안녕하세요."
+    text = json.dumps(sent[-1], ensure_ascii=False)
+    assert "tool_use" not in text and "끊겼습니다" in text            # 짝 없는 도구 호출이 기록에 남지 않는다
+
+
+def test_skill_results_that_are_not_text_become_text(ctx):
+    from assistant.skills import skill
+
+    @skill("__test_number", "검사용")
+    def number(ctx):
+        return {"환율": 1432.5, "때": Path("a")}
+
+    @skill("__test_picture", "검사용")
+    def picture(ctx):
+        return [{"type": "text", "text": "그림"}]
+
+    try:
+        result, error = run_skill("__test_number", {}, ctx)
+        assert not error and isinstance(result, str) and json.loads(result)["환율"] == 1432.5
+        assert run_skill("__test_picture", {}, ctx)[0] == [{"type": "text", "text": "그림"}]
+    finally:
+        REGISTRY.pop("__test_number"), REGISTRY.pop("__test_picture")
+
+
+def test_voice_that_cannot_start_playing_falls_back_to_the_built_in_voice(monkeypatch):
+    from assistant import voice as voice_module
+
+    spoken, events = [], []
+    speaker = voice_module.Voice.__new__(voice_module.Voice)
+    speaker.playing, speaker._stop = voice_module.threading.Event(), voice_module.threading.Event()
+
+    def broken_player(path, stop=None, started=None):
+        raise OSError("MCI 오류")
+
+    def fine_player(path, stop=None, started=None):
+        started()
+        events.append(speaker.playing.is_set())
+
+    monkeypatch.setattr(voice_module, "_speak_offline", lambda text, stop: spoken.append(text))
+    monkeypatch.setattr(voice_module.Voice, "_say_edge", lambda self, text: voice_module._play_mp3("x.mp3", self._stop, self.playing.set))
+    monkeypatch.setattr(voice_module, "_play_mp3", broken_player)
+    speaker._say_fallback("안녕하세요")
+    assert spoken == ["안녕하세요"]                                   # 소리가 나기 전에 실패하면 내장 음성이 대신한다
+    speaker.playing.clear()
+    monkeypatch.setattr(voice_module, "_play_mp3", fine_player)
+    speaker._say_fallback("또 안녕하세요")
+    assert spoken == ["안녕하세요"] and events == [True]
+
+
+def test_memory_file_survives_odd_saves(tmp_path):
+    path = tmp_path / "memory.json"
+    path.write_text('[{"fact": "커피를 좋아한다", "date": "2027-01-01"}]', encoding="utf-8-sig")      # 메모장이 붙이는 표식
+    assert [f["fact"] for f in Memory(tmp_path).facts] == ["커피를 좋아한다"] and not list(tmp_path.glob("memory.broken*"))
+    path.write_text('["글만 적은 줄"]', encoding="utf-8")
+    memory = Memory(tmp_path)
+    assert "글만 적은 줄" in memory.as_text()
+    path.write_bytes("[{\"fact\": \"한글\"}]".encode("cp949"))
+    assert Memory(tmp_path).facts == [] and (tmp_path / "memory.broken.json").exists()
+    path.write_text("{깨짐", encoding="utf-8")
+    assert Memory(tmp_path).facts == [] and len(list(tmp_path.glob("memory.broken*"))) == 2      # 전에 보관한 것을 덮어쓰지 않는다
+    memory = Memory(tmp_path)
+    assert memory.remember("새 기억") and json.loads(path.read_text(encoding="utf-8"))[0]["fact"] == "새 기억"
+    assert not (tmp_path / "memory.json.new").exists()
+
+
+def test_settings_file_mistakes_get_a_plain_message(tmp_path):
+    from assistant.config import load_config
+
+    (tmp_path / "config.json").write_text("{}", encoding="utf-8")
+    local = tmp_path / "config.local.json"
+    local.write_text('{"wake_words": "루온", "follow_up_seconds": "10"}', encoding="utf-8")
+    config = load_config(tmp_path / "config.json")
+    assert config.wake_words == ["루온"] and config.follow_up_seconds == 10
+    local.write_text('{"name": "루온",}', encoding="utf-8")
+    with pytest.raises(ValueError, match="config.local.json"):
+        load_config(tmp_path / "config.json")
+    local.write_text('{"follow_up_seconds": "열"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="숫자"):
+        load_config(tmp_path / "config.json")
+
+
+def test_slow_answer_is_not_reported_as_no_internet():
+    import anthropic
+    import httpx
+
+    import main
+
+    request = httpx.Request("POST", "https://api.example/v1/messages")
+    assert "오래 걸려" in main.describe_error(anthropic.APITimeoutError(request=request))
+    assert "인터넷" in main.describe_error(anthropic.APIConnectionError(request=request))

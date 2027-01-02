@@ -117,6 +117,10 @@ def text_tool(text):
     if (m := re.match(r"^(메모(?:\s*추가)?|기억(?:해줘)?|목표(?:\s*추가)?|할\s*일(?:\s*추가)?|메모\s*검색|잊어줘)(?:\s*[:：]\s*|\s+)(.+)$", t)):
         key = m[1].replace(" ", "")
         body = m[2].strip()
+        # "할 일 알려줘", "메모 지워줘", "할 일 뭐 남았지"는 적어 둘 내용이 아니라 부탁이나 물음이다. 적지 않고 AI에게 넘긴다.
+        rest = re.sub(r"\s*(알려|보여|읽어|지워|삭제해|삭제|정리해|추가해|바꿔|말해|찾아)\s*(줘|주세요|줄래)$", "", body)
+        if (rest != body and len(rest.split()) <= 1 and not key.endswith("검색")) or re.search(r"(뭐|몇|어떻게|남았|있나|있지)", body):
+            return None
         if key.startswith("메모") and body.startswith("검색 "):
             return "read_notes", {"term": body[3:]}
         if key == "메모검색":
@@ -129,6 +133,8 @@ def text_tool(text):
             return "forget", {"keyword": body}
         return "goal" if key.startswith("목표") else "todo", {"text": body}
     if (m := re.fullmatch(r"(.+?)\s*(?:이라고|라고|이라고\s*좀)?\s*(기억|메모|잊어)(?:해)?\s*(?:줘|주세요|둬)", t)):
+        if re.match(r"(방금|아까|이거|그거|저거|이것|그것|지금\s*(한|말한))", m[1].strip()) or re.search(r"(말한|얘기한|이야기한)\s*(거|것|내용)", m[1]):
+            return None  # "방금 말한 거 메모해줘"는 무엇을 가리키는지 알아야 한다. 글자 그대로 적지 않는다.
         key, arg = {"기억": ("remember", "fact"), "메모": ("add_note", "text"), "잊어": ("forget", "keyword")}[m[2]]
         return key, {arg: m[1].strip()}
     interval = r"((?:\d{1,8}\s*(?:시간|분|초)\s*){1,3})"
@@ -137,6 +143,8 @@ def text_tool(text):
         if flat.endswith(("깨워줘", "깨워주세요")) or re.fullmatch(REMIND, label):
             return "set_timer", {"seconds": duration(m[1]), "label": label or "타이머"}
     if (m := re.fullmatch(r"(.{0,28}?)" + interval + r"(?:짜리\s*)?(?:타이머|알림)(?:\s*(?:줘|설정|맞춰|시작|해|주세요)){0,3}", t)):
+        if re.search(r"\d+\s*시(?!간)|오전|오후|내일|모레|아침|저녁|새벽|밤", m[1]):
+            return None  # "7시 30분 알림"은 30분 타이머가 아니라 시각이다
         return "set_timer", {"seconds": duration(m[2]), "label": m[1].strip() or "타이머"}
     if (m := re.fullmatch(r"타이머\s+((?:\d+\s*(?:시간|분|초)\s*)+)", t)):
         return "set_timer", {"seconds": duration(m[1]), "label": "타이머"}

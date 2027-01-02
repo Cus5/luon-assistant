@@ -39,7 +39,7 @@ if __name__ == "__main__":
         if sys.stderr:
             raise
         import ctypes
-        message = str(exc) if isinstance(exc, FileNotFoundError) else (
+        message = str(exc) if isinstance(exc, (FileNotFoundError, ValueError)) and str(exc) else (
             f"실행하지 못했어요. 설치와 config.json을 확인해 주세요.\n{type(exc).__name__}"
         )
         ctypes.windll.user32.MessageBoxW(None, message, "Luon", 16)
