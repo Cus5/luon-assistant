@@ -63,7 +63,7 @@ class Stage:
         self.col = max(round(w * .5), w - self.S(900))  # left edge of the text column
         self.colw = w - self.m - self.col
         self.orb_x = self.col // 2
-        self.orb_size = int(min(self.S(880), self.col - self.m))
+        self.orb_size = int(min(self.S(680), self.col - 2*self.m))
 
     def st(self, x, y, text, size, color, anchor="nw", bold=False, family=None, width=None, tags="status"):
         options = {"width": width} if width else {}
@@ -106,7 +106,10 @@ class Stage:
         S, c = self.S, self.c
         self.meter_at = None
         self.stage_orb()
-        self.st(self.m, S(56), "L U O N", 20, HI, "w", True, DIN, tags="")
+        self.st(self.m, S(56), "L U O N", 26, HI, "w", True, DIN, tags="")
+        c.create_line(self.m, S(101), self.w-self.m, S(101), fill="#2c3550")
+        c.create_line(self.m+S(140), S(42), self.m+S(140), S(70), fill="#35435e")
+        self.st(self.m+S(166), S(56), "개인용 데스크톱 비서", 17, MID, "w", tags="")
         if self.question:
             self.stage_clock()
             y = self.stage_stack([("실행할까요?", 52, HI, 0, True), (self.question, 24, MID, 28, False)], S(130), S(840), tag="")
@@ -117,6 +120,12 @@ class Stage:
         self.entry_hint = HINTS.get(self.page, "").format(name=self.name)
         if self.page != "home":
             self.stage_page()
+        else:
+            gap = S(16)
+            width = (self.colw-2*gap)//3
+            for i,(title,target) in enumerate((("메모","notes"),("목표와 학습","tasks"),("타이머","timer"))):
+                self.box_button(self.col+i*(width+gap), S(858), width, S(62), title,
+                                lambda page=target:self.go(page))
         if self.entry_hint:
             self.stage_composer()
         self.stage_keys()
@@ -198,7 +207,7 @@ class Stage:
             lines.append((self.greeting if self.greeting and quiet else sub, 24, MID, 22, False))
         self.clipped = False
         line_h = S(60)
-        y = self.stage_stack(lines, S(130), S(930) - line_h - S(40)) + S(54)
+        y = self.stage_stack(lines, S(142), S(840) - line_h - S(40)) + S(54)
         x = self.col
         self.meter_at = (x, y) if self.s.mic else None
         x += S(46) if self.s.mic else 0
@@ -212,8 +221,10 @@ class Stage:
 
     def stage_clock(self):
         clock, right = datetime.now(), self.w - self.m
-        left = self.c.bbox(self.st(right, self.S(56), clock.strftime("%H:%M"), 22, HI, "e", family=DIN))[0]
-        self.st(left - self.S(32), self.S(57), f"{clock.month}월 {clock.day}일 {WEEKDAYS[clock.weekday()]}요일", 15, MID, "e")
+        mode = "마이크 켜짐" if self.s.mic else "키보드 입력"
+        self.st(right, self.S(56), mode, 17, ACCENT, "e")
+        left = self.c.bbox(self.st(right-self.S(136), self.S(56), clock.strftime("%H:%M"), 25, HI, "e", family=DIN))[0]
+        self.st(left - self.S(28), self.S(57), f"{clock.month}월 {clock.day}일 {WEEKDAYS[clock.weekday()]}요일", 17, MID, "e")
 
     def stage_status(self, now, state, main, sub, notice):
         S, c = self.S, self.c
