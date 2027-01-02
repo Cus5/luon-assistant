@@ -7,6 +7,7 @@ skills 폴더에 파이썬 파일을 넣고 @skill 로 함수를 감싸면 비�
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import traceback
 from dataclasses import dataclass
@@ -110,4 +111,11 @@ def run_skill(name: str, args: dict, ctx) -> tuple[Any, bool]:
         return f"실행 중 오류: {type(exc).__name__}: {exc}", True
     if result is None:
         result = "완료했습니다."
+    blocks = isinstance(result, list) and result and all(isinstance(item, dict) and "type" in item for item in result)
+    if not isinstance(result, str) and not blocks:
+        # 스스로 배운 스킬이 숫자나 표를 그대로 돌려주는 경우. 글이 아니면 AI에게 보낼 수 없다.
+        try:
+            result = json.dumps(result, ensure_ascii=False, default=str)
+        except (TypeError, ValueError):
+            result = str(result)
     return result, False

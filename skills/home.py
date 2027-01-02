@@ -159,6 +159,8 @@ def control_device(ctx, device, action, amount=None):
             arguments = [value]
         else:
             arguments = list(arg) if arg else []
+        if capability == "doorControl" and command == "open" and not ctx.confirm(f"{dev['label']} 문을 열까요?"):
+            return "열지 않았습니다."  # 차고 문이나 대문은 도어락 풀기와 같은 무게로 다룬다
         client.send(dev["id"], capability, command, arguments)
         return _reply(action, dev["label"], amount)
     return f"'{dev['label']}'은(는) 그 동작을 지원하지 않습니다."

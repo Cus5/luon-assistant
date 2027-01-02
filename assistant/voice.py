@@ -62,7 +62,7 @@ def _remove(path: str) -> None:
         pass
 
 
-def _play_mp3(path: str, stop: threading.Event | None = None) -> None:
+def _play_mp3(path: str, stop: threading.Event | None = None, started=None) -> None:
     """Windows에 기본으로 들어 있는 재생 기능(MCI)으로 mp3를 재생한다. stop이 켜지면 바로 멈춘다."""
     import ctypes
 
@@ -77,6 +77,8 @@ def _play_mp3(path: str, stop: threading.Event | None = None) -> None:
     send(f'open "{path}" type mpegvideo alias {alias}')
     try:
         send(f"play {alias}")
+        if started:
+            started()  # 소리가 실제로 나기 시작했다. 여기까지 못 오면 다른 목소리로 대신할 수 있다.
         mode = ctypes.create_unicode_buffer(32)
         while not (stop and stop.is_set()):
             winmm.mciSendStringW(f"status {alias} mode", mode, len(mode), None)
@@ -171,6 +173,15 @@ class Voice:
         self.playing = threading.Event()
         self._stop = threading.Event()
         self._gemini_off_until = 0.0
+        # 고른 목소리 대신 다른 목소리로 말하게 됐을 때 화면에 알릴 길. 창이 있으면 창이 바꿔 끼운다.
+        self.on_notice = lambda message: None
+        self._last_notice = ""
+
+    def _notice(self, message: str) -> None:
+        """같은 알림을 말할 때마다 되풀이하지 않는다. 빈 글은 '다시 정상'이라는 뜻이다."""
+        if message and message != self._last_notice:
+            self.on_notice(message)
+        self._last_notice = message
 
     def stop(self) -> None:
         """지금 하고 있는 말을 멈춘다. 다른 스레드에서 불러도 된다."""
@@ -186,6 +197,7 @@ class Voice:
             if self.engine == "gemini" and time.time() >= self._gemini_off_until:
                 try:
                     self._say_gemini(spoken)
+                    self._notice("")
                     return
                 except Exception as exc:
                     if self.playing.is_set():
@@ -194,6 +206,9 @@ class Voice:
                         return
                     out_of_quota = getattr(exc, "code", None) == 429
                     self._gemini_off_until = time.time() + (GEMINI_QUOTA_RETRY_AFTER if out_of_quota else GEMINI_RETRY_AFTER)
+                    reason = "사용 한도" if out_of_quota else "키 없음" if not (
+                        os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")) else "연결 오류"
+                    self._notice(f"Gemini 음성 {reason} · 기본 음성으로 전환합니다.")
                     print(f"  (Gemini 음성 실패, 기본 음성으로 대신합니다: {describe_gemini_error(exc)})")
             self._say_fallback(spoken)
         finally:
@@ -202,10 +217,13 @@ class Voice:
     def _say_fallback(self, spoken: str) -> None:
         try:
             self._say_edge(spoken)
+            if self.engine == "edge":
+                self._notice("")
         except Exception as exc:
             if self.playing.is_set():
                 print(f"  (온라인 음성이 도중에 끊겼습니다: {exc})")
                 return
+            self._notice("온라인 음성 연결 실패 · Windows 음성으로 전환합니다.")
             print(f"  (온라인 음성 실패, 내장 음성으로 대신합니다: {exc})")
             try:
                 self.playing.set()
@@ -297,8 +315,7 @@ class Voice:
                     raise item
                 try:
                     if not self._stop.is_set():
-                        self.playing.set()
-                        _play_mp3(item, self._stop)
+                        _play_mp3(item, self._stop, self.playing.set)
                 finally:
                     _remove(item)
         finally:

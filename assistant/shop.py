@@ -553,9 +553,10 @@ def gather(title, entries=None, rows=None, summary="", fetch=fetch, now=None, se
         if isinstance(url, str) and url.strip() and url.strip() not in seen and len(wanted) < MAX_URLS:
             seen.add(url.strip())
             wanted.append(entry)
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=5) as pool:  # 네이버 검색과 상품 페이지 읽기를 함께 한다
+        asked = pool.submit(search_naver, search, max(2, min(6, MAX_ITEMS - len(wanted))), max_price, ask, fetch) if search else None
         pages = list(pool.map(lambda entry: read(entry["url"].strip(), fetch), wanted))
-    items, state = search_naver(search, max(2, min(6, MAX_ITEMS - len(wanted))), max_price, ask, fetch) if search else ([], "")
+        items, state = asked.result() if asked else ([], "")
     failed, known = [], {item.url for item in items}
     for entry, found in zip(wanted, pages):
         if not found:

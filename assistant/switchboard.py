@@ -30,9 +30,14 @@ class Switchboard:
             self.ctx.produced = []
             return self.brain.ask(text, log=log)
 
-    def ask_remote(self, text: str, confirm, on_tool) -> tuple[str, list[str]]:
-        """휴대폰에서 보낸 말. 답과, 그 말을 처리하며 만든 작업물들을 돌려준다."""
+    def ask_remote(self, text: str, confirm, on_tool, begin=None) -> tuple[str, list[str]]:
+        """휴대폰에서 보낸 말. 답과, 그 말을 처리하며 만든 작업물들을 돌려준다.
+
+        begin은 차례가 왔을 때 한 번 부른다. 기다리는 동안 휴대폰에서 취소했으면 False를 돌려주고, 그러면 두뇌에 넘기지 않는다.
+        """
         with self.lock:
+            if begin is not None and not begin():
+                return "", []
             self.ctx.origin, self.ctx.produced = "remote", []
             self._confirm, self._on_tool = confirm, on_tool
             try:

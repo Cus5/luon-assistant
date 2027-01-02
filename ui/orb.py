@@ -25,6 +25,10 @@ def backdrop(width, height, radius):
     return Image.fromarray(np.uint8(np.clip(sky, 0, 255)))
 
 
+COLORS = np.array([[.03, 1.15, 1.52], [.77, .34, 1.8], [.08, .57, 1.8]], dtype="f")
+WARM = np.array([[1, .3, 1.65], [.33, .35, 1.7], [.7, .75, 1.68]], dtype="f")
+
+
 class Orb:
     """A rotating bundle of fine curves. Separate light layers keep crossings bright."""
 
@@ -35,7 +39,13 @@ class Orb:
         self.steps = min(96, max(32, size // 2))
         self.u = np.linspace(0, 2*np.pi, min(300, size + 100), dtype="f")[None, :]
         self.v = np.linspace(0, 1, self.steps, dtype="f")[:, None]
+        self.p = (self.v - .5) * 2
         self.shade = self._shade()
+        # Everything that does not change between frames is worked out once: this runs many times a second.
+        self.glow = (self.shade[..., None] * np.array([5, 14, 88], dtype="f")).astype("f")
+        f = np.arange(self.steps) / (self.steps - 1)
+        self.lum = (12 + 131 * f**4 + 49 * (1 - f)**8).astype(int).tolist()
+        self.soft = size >= 200   # a large orb's bloom is blurred at half size; the eye cannot tell, the clock can
 
     def _shade(self):
         y, x = np.indices((self.size, self.size), dtype="f") / (self.size/2) - 1
@@ -44,15 +54,13 @@ class Orb:
         return ((light * .27 + .12) * np.clip(4.4 - 5 * r, 0, 1)).astype("f")
 
     def render(self, t, energy=0, hue=0):
-        u, v = self.u, self.v
-        side = self.n
-        layers = []
+        u, p, side, size = self.u, self.p, self.n, self.size
+        sheets = []
         for i in range(3):
             # A twisted sheet, viewed from different angles, narrows to a bright rim.
-            a = u + i*2.08 + t*.19
-            p = (v-.5) * 2
-            bend = np.sin(2*u + t*.83 + i*1.3 + p*.9)
-            tilt = .62 + .15*np.sin(t*.71 + i*2.2) + p*.31
+            a = u + (i*2.08 + t*.19)
+            bend = np.sin(2*u + (t*.83 + i*1.3) + p*.9)
+            tilt = (.62 + .15*np.sin(t*.71 + i*2.2)) + p*.31
             r = (.875 + (.08 + energy*.06)*bend + .034*np.sin(3*u - t*.69 + p*2.4))
             x = np.cos(a) * r
             y = (np.sin(a) * tilt + .20 * np.cos(a*2 + p*1.6 + t*.6)) * r + .13*p
@@ -61,21 +69,21 @@ class Orb:
             rot = (i*2.03 - .42 + .21*np.sin(t*.72+i*2.2))
             c, s = np.cos(rot), np.sin(rot)
             points = np.stack((x*c - y*s, x*s + y*c), axis=-1)
-            points = np.int32((points * (.435 + energy*.032) + .5) * side)
+            rows = np.int32((points * (.435 + energy*.032) + .5) * side).reshape(self.steps, -1).tolist()
             sheet = Image.new("L", (side, side))
-            draw = ImageDraw.Draw(sheet)
-            for k, line in enumerate(points):
-                f = k / (self.steps-1)
-                lum = 12 + 131 * f**4 + 49 * (1-f)**8
-                draw.line(line.ravel().tolist(), int(lum), 1)
-            layers.append(np.asarray(sheet.resize((self.size, self.size), Image.Resampling.LANCZOS)))
-        values = np.stack(layers, axis=-1).astype("f")
-        colors = np.array([[.03, 1.15, 1.52], [.77, .34, 1.8], [.08, .57, 1.8]], dtype="f")
-        if hue:
-            colors = colors*(1-hue) + np.array([[1, .3, 1.65], [.33, .35, 1.7], [.7, .75, 1.68]], dtype="f")*hue
-        light = values @ colors
-        base = Image.fromarray(np.uint8(np.clip(light, 0, 255)))
-        bloom = np.asarray(base.filter(ImageFilter.GaussianBlur(self.size*.029)))
-        light = light * 1.08 + bloom * .78 + self.shade[..., None]*[5, 14, 88]
-        light[..., 0] += np.maximum(0, light[..., 1] - 120)*.86
-        return Image.fromarray(np.uint8(np.clip(light, 0, 255)))
+            line = ImageDraw.Draw(sheet).line
+            for row, lum in zip(rows, self.lum):
+                line(row, lum, 1)
+            sheets.append(sheet)
+        values = np.asarray(Image.merge("RGB", sheets).resize((size, size), Image.Resampling.LANCZOS), dtype="f")
+        light = values @ (COLORS*(1-hue) + WARM*hue if hue else COLORS)
+        base = Image.fromarray(np.clip(light, 0, 255).astype(np.uint8))
+        if self.soft:
+            bloom = base.reduce(2).filter(ImageFilter.GaussianBlur(size*.0145)).resize((size, size), Image.Resampling.BILINEAR)
+        else:
+            bloom = base.filter(ImageFilter.GaussianBlur(size*.029))
+        light *= np.float32(1.08)
+        light += np.asarray(bloom, dtype="f") * np.float32(.78)
+        light += self.glow
+        light[..., 0] += np.maximum(0, light[..., 1] - 120) * np.float32(.86)
+        return Image.fromarray(np.clip(light, 0, 255, out=light).astype(np.uint8))

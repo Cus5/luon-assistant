@@ -32,6 +32,17 @@ SIMPLE = {"clock", "list_timers", "tasks", "brief", "read_notes", "set_timer", "
 IDENTITY = "저는 이 PC에서 작동하는 {name}이에요. 알려 주신 답과 반복한 작업을 기억하고 다음 할 일을 제안해요. 감정이나 의식은 없어요."
 
 
+def josa(word, after_consonant, after_vowel):
+    """앞말의 받침에 맞는 조사를 고른다. '숙제'를, '빨래'로, '루온'이에요."""
+    last = str(word).rstrip(" ’'\")）)")[-1:]
+    if not "가" <= last <= "힣":
+        return after_consonant
+    final = (ord(last) - 0xAC00) % 28
+    if after_consonant == "으로" and final == 8:  # ㄹ 받침 뒤에는 '로'
+        return after_vowel
+    return after_consonant if final else after_vowel
+
+
 def normalized(s):
     return re.sub(r"[\W_]+", "", s.casefold())
 
@@ -169,7 +180,7 @@ class LocalBrain:
         self.review_pending = True
         if not accept:
             return "이번 제안은 제외했어요."
-        return f"‘{name}’의 단계를 할 일에 추가했어요." if sequence.startswith("goal:") else f"‘{name}’으로 저장했어요."
+        return f"‘{name}’의 단계를 할 일에 추가했어요." if sequence.startswith("goal:") else f"‘{name}’{josa(name, '으로', '로')} 저장했어요."
 
     @staticmethod
     def _teach(db, question, answer, routine):
@@ -263,7 +274,7 @@ class LocalBrain:
                     return f"‘{row[0]}’ 완료!"
                 ident = db.execute("INSERT INTO tasks(text,goal) VALUES(?,?)", (args["text"], int(name == "goal"))).lastrowid
                 self.new_goal = args["text"] if name=="goal" else self.new_goal
-                return f"{ident}번에 ‘{args['text']}’을 추가했어요." + (" ‘제안’에서 세부 계획을 볼 수 있어요." if name == "goal" else "")
+                return f"{ident}번에 ‘{args['text']}’{josa(args['text'], '을', '를')} 추가했어요." + (" ‘제안’에서 세부 계획을 볼 수 있어요." if name == "goal" else "")
         if name == "set_timer":
             seconds = args["seconds"]
             if not 1 <= seconds <= 86400 or len(self.ctx.timers.list()) >= 12:
@@ -327,7 +338,7 @@ class LocalBrain:
             return IDENTITY.format(name=self.ctx.config.name)
         if not self.remote and flat in ("안녕", "안녕하세요", "반가워", normalized(self.ctx.config.name)):
             todo = self.tasks()
-            return f"안녕하세요, {self.ctx.config.name}이에요. " + (f"‘{todo[0][1]}’부터 시작할까요?" if todo else "오늘은 어떤 일을 할까요?")
+            return f"안녕하세요, {self.ctx.config.name}{josa(self.ctx.config.name, '이에요', '예요')}. " + (f"‘{todo[0][1]}’부터 시작할까요?" if todo else "오늘은 어떤 일을 할까요?")
         if flat in ("계획", "제안", "다음단계"):
             self.reflect()
             row = self.suggestion()
@@ -346,7 +357,7 @@ class LocalBrain:
         if (m := re.fullmatch(r"(학습|루틴)\s*[:：]?\s+(.+?)\s*=\s*(.+)", text, re.S)):
             with self.connect() as db:
                 self._teach(db, m[2], m[3], m[1] == "루틴")
-            return f"‘{m[2]}’을 배웠어요."
+            return f"‘{m[2]}’{josa(m[2], '을', '를')} 배웠어요."
         if text.startswith(("정정 ", "정정:")):
             if not self.last_question:
                 return "먼저 질문을 한 뒤 ‘정정 원하는 답’으로 고쳐 주세요."

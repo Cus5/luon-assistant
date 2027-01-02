@@ -19,9 +19,15 @@ sys.path.insert(0, str(ROOT))
 
 from assistant.config import load_config, load_env  # noqa: E402
 
-EXIT_WORDS = {"종료", "종료해", "종료해줘", "프로그램종료", "이제그만", "잘가", "잘자"}
-YES_WORDS = ("네", "예", "응", "그래", "좋아", "맞아", "해줘", "해주세요", "진행", "부탁")
-NO_WORDS = ("아니", "안돼", "안해", "취소", "하지마", "됐어", "그만", "싫어")
+# "이제 그만"은 말을 끊을 때 흔히 하는 말이라 프로그램을 끄는 말에서 뺐다.
+EXIT_WORDS = {"종료", "종료해", "종료해줘", "프로그램종료", "잘가", "잘자"}
+# 컴퓨터 끄기, 문 열기, 파일 지우기 앞의 확인에 쓴다. 분명한 승낙만 '네'로 치고, 애매하면 하지 않는다.
+YES_FIRST = {"네", "네네", "넵", "넹", "예", "옙", "응", "그래", "그래요", "좋아", "좋아요", "맞아", "맞아요",
+             "그럼", "그럼요", "당연하지", "물론", "오케이", "ok", "okay", "yes"}
+YES_ENDING = re.compile(r"(해줘|해줘요|해주세요|해주십시오|진행|진행해|진행해줘|진행해주세요|부탁해|부탁해요|부탁합니다|부탁드려요|"
+                        r"실행|실행해|실행해줘|실행해주세요|그렇게해|그렇게해줘)$")
+NO_WORDS = ("아니", "아뇨", "안돼", "안되", "안해", "안하", "취소", "하지마", "하지말", "말아", "말고", "됐어", "그만", "싫어",
+            "나중", "필요없", "모르겠", "글쎄", "잠깐", "잠시", "놔둬", "냅둬", "그대로")
 
 NO_KEY_HELP = """
 AI를 쓰기 위한 키가 하나도 없습니다.
@@ -62,10 +68,11 @@ def squash(text: str) -> str:
 
 
 def is_yes(text: str) -> bool:
-    flat = squash(text)
-    if any(word in flat for word in NO_WORDS):
-        return False
-    return any(word in flat for word in YES_WORDS)
+    flat = squash(text).lower()
+    if not flat or "?" in text or "？" in text or any(word in flat for word in NO_WORDS):
+        return False  # 되묻는 말("네?")도 승낙이 아니다
+    first = re.sub(r"[\s.,!?~]+", " ", text).strip().lower().split(" ")[0]
+    return first in YES_FIRST or flat in ("해", "해요", "하자") or bool(YES_ENDING.search(flat))
 
 
 class Console:
@@ -248,6 +255,8 @@ def describe_error(exc: Exception) -> str:
         return "AI 사용량 한도에 걸렸습니다. 잠시 뒤에 다시 말씀해 주세요."
     if isinstance(exc, (anthropic.APIStatusError, openai.APIStatusError)):
         return f"AI 서버가 오류를 돌려줬습니다. 오류 번호는 {exc.status_code}입니다."
+    if isinstance(exc, (anthropic.APITimeoutError, openai.APITimeoutError)):
+        return "AI의 답이 너무 오래 걸려서 끊겼습니다. 일을 조금 나눠서 다시 말씀해 주세요."
     if isinstance(exc, (anthropic.APIConnectionError, openai.APIConnectionError)):
         return "AI 서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요."
     return f"문제가 생겼습니다. {type(exc).__name__}"
@@ -430,8 +439,8 @@ def main() -> int:
             pass
 
     load_env()
-    config = load_config()
     try:
+        config = load_config()
         built = build(config, args.text, args.mute)
     except ValueError as exc:
         print(f"설정 오류: {exc}")

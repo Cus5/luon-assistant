@@ -61,7 +61,7 @@ def summary(record, now):
     return "\n".join([" · ".join([f"기준 {at:%Y-%m-%d %H:%M} KST", *warnings]), *lines])
 
 
-def read_report(source, now):
+def load_report(source):
     try:
         path = Path(source)
         if not path.is_absolute() or str(path).startswith("//") or str(path).startswith("\\\\"):
@@ -73,9 +73,15 @@ def read_report(source, now):
         if len(raw) <= 262144:
             record = json.loads(raw.decode("utf-8-sig"), parse_float=Decimal)
             if isinstance(record, dict):
-                return summary(record, now)
+                return record
     except (OSError, ValueError, TypeError, ArithmeticError, RecursionError):
         pass
+
+
+def read_report(source, now):
+    record = load_report(source)
+    if record is not None:
+        return summary(record, now)
     return "기준 시각 확인 불가 · 보고서가 없거나 형식을 읽을 수 없어요."
 
 

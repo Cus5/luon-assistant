@@ -94,8 +94,23 @@ def _parse_time(value: str, params: dict):
     stamp = datetime.strptime(value.rstrip("Z")[:15], "%Y%m%dT%H%M%S")
     if value.endswith("Z"):
         return stamp.replace(tzinfo=timezone.utc), False
-    zone = tz.gettz(params.get("TZID", "")) if params.get("TZID") else None
+    name = params.get("TZID", "").strip().strip('"')
+    try:
+        zone = tz.gettz(name) if name else None
+    except Exception:  # noqa: BLE001 - 모르는 시간대 이름 하나 때문에 달력 전체를 못 읽으면 안 된다
+        zone = None
     return stamp.replace(tzinfo=zone or _local_zone()), False
+
+
+def _split_line(line: str):
+    """'이름;속성:값'을 (앞, 값)으로 나눈다. 따옴표 안의 쌍점(TZID="(UTC+09:00) Seoul")에서는 자르지 않는다."""
+    quoted = False
+    for index, char in enumerate(line):
+        if char == '"':
+            quoted = not quoted
+        elif char == ":" and not quoted:
+            return line[:index], line[index + 1:]
+    return None
 
 
 def parse_events(text: str) -> list[dict]:
@@ -125,9 +140,10 @@ def parse_events(text: str) -> list[dict]:
             else:
                 current = None
             continue
-        if depth or ":" not in line:
+        cut = None if depth else _split_line(line)
+        if cut is None:
             continue
-        head, value = line.split(":", 1)
+        head, value = cut
         name, *rest = head.split(";")
         params = dict(item.split("=", 1) for item in rest if "=" in item)
         name = name.upper()
@@ -140,7 +156,7 @@ def parse_events(text: str) -> list[dict]:
                 current["instead_of"], _ = _parse_time(value, params)
             elif name == "EXDATE":
                 current["exdates"] += [_parse_time(v, params)[0] for v in value.split(",") if v.strip()]
-        except ValueError:
+        except (ValueError, OSError):
             continue
         if name == "SUMMARY":
             current["title"] = _unescape(value).strip()
@@ -335,6 +351,42 @@ def mail_account():
     return (address, password, host) if host else None
 
 
+def mail_trouble() -> str:
+    """메일을 못 쓰는 까닭. 주소와 비밀번호는 넣었는데 서버 주소만 모르는 경우를 따로 알려 준다."""
+    address, password = setting("LUON_MAIL_ADDRESS"), setting("LUON_MAIL_PASSWORD")
+    if address and password and "@" in address and not setting("LUON_MAIL_HOST"):
+        return ("메일 주소와 비밀번호는 들어 있는데, 학교나 회사 메일이라 메일 서버 주소를 모릅니다. "
+                "루온 폴더의 .env 파일에 LUON_MAIL_HOST=서버주소 한 줄을 더 넣고 루온을 다시 켜야 합니다. "
+                "서버 주소(IMAP 서버)는 그 메일의 설정 화면이나 관리자에게서 확인할 수 있습니다.")
+    return MAIL_HELP
+
+
+URL_LIMIT = 1900  # Windows는 이보다 긴 주소를 프로그램에 넘기지 못할 수 있다. 한글은 한 글자가 아홉 글자로 늘어난다.
+
+
+def copy_text(text: str) -> bool:
+    """글을 클립보드에 넣는다. 이미 있는 copy_to_clipboard 능력의 길을 그대로 쓴다."""
+    from assistant.skills import REGISTRY
+
+    entry = REGISTRY.get("copy_to_clipboard")
+    try:
+        entry.func(None, text)
+    except Exception:  # noqa: BLE001 - 복사가 안 되면 안 됐다고 알려 주면 된다
+        return False
+    return True
+
+
+def open_compose(full: str, short: str, body: str, show=None, copy=None) -> str:
+    """쓰기 창을 연다. 본문이 길어 주소에 다 못 실으면 본문은 클립보드에 넣고 빈 창을 연다. 어떻게 됐는지 돌려준다."""
+    show, copy = show or webbrowser.open, copy or copy_text
+    if len(full) <= URL_LIMIT and show(full) is not False:  # 열지 못하면 False를 돌려준다
+        return "opened"
+    copied = copy(body)
+    if show(short) is not False:
+        return "copied" if copied else "bare"
+    return "failed"
+
+
 def open_mailbox():
     """받은편지함을 읽기 전용으로 연다(읽어도 '읽음' 표시가 바뀌지 않는다)."""
     address, password, host = mail_account()
@@ -403,7 +455,7 @@ def mail_text(message, limit: int = 6000) -> tuple[str, list[str]]:
 )
 def check_mail(ctx, unread_only=True, search="", count=8):
     if mail_account() is None:
-        return MAIL_HELP
+        return mail_trouble()
     count = max(1, min(20, int(count or 8)))
     wanted = re.sub(r"\s+", "", str(search or "")).lower()
     try:
@@ -450,7 +502,7 @@ def check_mail(ctx, unread_only=True, search="", count=8):
 )
 def read_mail(ctx, number):
     if mail_account() is None:
-        return MAIL_HELP
+        return mail_trouble()
     if not LAST_LIST:
         return "먼저 check_mail로 메일 목록을 봐야 합니다."
     if not 1 <= int(number) <= len(LAST_LIST):
@@ -496,11 +548,20 @@ def draft_mail(ctx, subject, body, to=""):
         return "받는 사람은 메일 주소 하나여야 합니다. 모르면 비워 두세요."
     mine = setting("LUON_MAIL_ADDRESS").lower()
     if mine.endswith(("@gmail.com", "@googlemail.com")):
-        query = urllib.parse.urlencode({"view": "cm", "fs": "1", "to": to, "su": str(subject), "body": str(body)})
-        webbrowser.open("https://mail.google.com/mail/?" + query)
+        start, fields = "https://mail.google.com/mail/?", {"view": "cm", "fs": "1", "to": to, "su": str(subject)}
+        full, short = (start + urllib.parse.urlencode(f) for f in ({**fields, "body": str(body)}, fields))
     else:
-        query = urllib.parse.urlencode({"subject": str(subject), "body": str(body)}, quote_via=urllib.parse.quote)
-        webbrowser.open(f"mailto:{urllib.parse.quote(to)}?{query}")
+        start, quote = f"mailto:{urllib.parse.quote(to)}?", urllib.parse.quote
+        full, short = (start + urllib.parse.urlencode(f, quote_via=quote)
+                       for f in ({"subject": str(subject), "body": str(body)}, {"subject": str(subject)}))
+    state = open_compose(full, short, str(body))
+    if state == "failed":
+        return "메일 쓰기 창을 열지 못했습니다. 메일 프로그램이나 브라우저가 정해져 있는지 확인해 달라고 전하세요."
+    if state == "copied":
+        return ("메일 쓰기 창을 열었습니다. 본문이 길어서 창에 바로 넣지 못하고 복사해 두었으니, "
+                "본문 칸에서 Ctrl+V로 붙여 넣고 확인한 뒤 '보내기'를 눌러 달라고 전하세요.")
+    if state == "bare":
+        return "메일 쓰기 창은 열었지만 본문을 넣지 못했습니다. 본문을 화면에 보여 주고 직접 붙여 넣어 달라고 전하세요."
     return "메일 쓰기 창을 열었습니다. 아직 보내지 않았으니, 내용을 확인하고 '보내기'를 눌러 달라고 전하세요."
 
 

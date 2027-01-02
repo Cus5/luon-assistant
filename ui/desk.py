@@ -12,7 +12,7 @@ from pathlib import Path
 from .intelligence import KINDS, SOURCES, Journal, clean, display, request
 from .morning import KST
 from .life import Life
-from .intent import no_argument, private_prefix
+from .intent import about_saving, no_argument, private_prefix, stated
 from .projects import backup, inspect_project
 
 HELP = """자산 화면 · 동향 브리핑 · 동향 검색 주제 · 동향 분석 주제
@@ -24,7 +24,8 @@ AI 협업 보고서 주제 · AI 성적 · AI 평가 1 5
 통화 메모 발신자 | 용건 · 통화 목록 · 전화 준비 번호 용건
 상품 등록 이름 | 가격 | 배송비 | 성능 | 평점 | 후기수 | AS | 단점
 상품 순위 200000 · 생활 관리 · 초안 목록 · 협업 저장
-프로젝트 점검 · 파일 백업 파일명 · 파일 복원 파일명 · 긴급 정지 · 작업 재개"""
+프로젝트 점검 · 파일 백업 파일명 · 파일 복원 파일명 · 긴급 정지 · 작업 재개
+적은 그대로 처리  기록 프로젝트: 정리 · 지식 검색 "방법" · 예약 초안: 내용"""
 CATEGORIES = ("보고서","코딩","디자인","분석","아이디어")
 SITES = {"쿠팡":"https://www.coupang.com/np/search?q=",
          "네이버":"https://search.shopping.naver.com/search/all?query=",
@@ -163,7 +164,15 @@ class Desk:
             with output.open("x", encoding="utf-8") as handle:
                 handle.write(self.last_team)
             return f"PC에 저장했어요. {output.name}"
-        if no_argument(text):
+        literal = stated(text)
+        if literal:
+            text = literal
+        elif no_argument(text):
+            return None
+        elif about_saving(text):
+            if re.search(r"\d", text) and private_prefix(text):
+                return ("질문으로 보여 저장하지 않았어요. PC에서만 처리하며 외부로 보내지 않았어요.\n"
+                        "그대로 저장하려면 쌍점을 붙여 주세요. 예시  예약 초안: 내용")
             return None
         life = self.life.command(text,day,confirm)
         if life is not None:
@@ -242,7 +251,7 @@ class Desk:
                 return priority+" · 직접 입력한 메모를 저장했어요."
             if text=="통화 목록":
                 return "\n".join(" · ".join(r) for r in db.execute("SELECT * FROM calls ORDER BY rowid DESC LIMIT 10")) or "통화 메모 없음"
-        if m:=re.fullmatch(r"전화 준비 (\d{2,4}(?:-\d{3,4}-\d{4}|\d{1,7})) (.+)",text):
+        if m:=re.fullmatch(r"전화 준비 (1[568]\d\d-\d{4}|\d{2,4}(?:-\d{3,4}-\d{4}|\d{1,7})) (.+)",text):
             return f"전화 앱에 입력할 번호 {m[1]}\n안녕하세요. 루온 AI 비서입니다. {m[2]} 문의드립니다.\n발신하지 않았어요."
         if private_prefix(text):
             return "내용을 확인해 주세요. PC에서만 처리하며 외부로 보내지 않았어요.\n전화 준비 번호 용건 · 통화 메모 발신자 | 용건 · 예약 초안 내용"
@@ -275,7 +284,7 @@ class Desk:
                     if not self.stop.is_set() and webbrowser.open(base+urllib.parse.quote(m[1])):
                         done.append(site)
                 return "검색 창 열기 요청  "+(", ".join(done) or "실패")
-        if re.match(r"일정 등록\s+\d",text):
+        if re.match(r"일정 등록\s+\d{4}[-./]",text):  # "일정 등록 3시에 치과" 같은 말은 AI가 달력에 넣도록 넘긴다
             return "날짜, 시각, 소요 시간(분), 제목을 적어 주세요. 예시  일정 등록 2027-05-01 15:00 60 회의"
         if text in ("AI 협업","상품 비교","쇼핑 검색","예측 평가","AI 평가"):
             return HELP

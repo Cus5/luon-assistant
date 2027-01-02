@@ -89,6 +89,8 @@ class Journal:
                   id INTEGER PRIMARY KEY, day TEXT, kind TEXT, body TEXT, url TEXT,
                   UNIQUE(kind,body,url));
                 CREATE TABLE IF NOT EXISTS daily(day TEXT, slot INTEGER, body TEXT, PRIMARY KEY(day,slot));
+                CREATE TABLE IF NOT EXISTS feeds(day TEXT, source TEXT, attempts INTEGER, ready INTEGER,
+                    message TEXT, PRIMARY KEY(day,source));
                 CREATE TABLE IF NOT EXISTS results(id INTEGER PRIMARY KEY, prediction INTEGER UNIQUE,
                   day TEXT, verdict TEXT, evidence TEXT);
                 CREATE TABLE IF NOT EXISTS links(a INTEGER, b INTEGER, relation TEXT, UNIQUE(a,b,relation));
@@ -176,6 +178,50 @@ class Journal:
                           "기회 검증  " + (f"‘{projects[0][3][:80]}’에서 " if projects else "") +
                           f"‘{topic[:70]}’ 관련 불편과 기존 해결책을 인터뷰로 비교하고, 시간 절감과 실패 비용을 기록하세요."])
 
+    def _refresh(self, db, day, slot, names, now, fetch):
+        # A lease survives process exits. No write transaction spans a network request.
+        old = db.execute("SELECT body FROM daily WHERE day=? AND slot=?", (day,slot)).fetchone()
+        if old and old[0] != "작업 중" and not db.execute(
+                "SELECT 1 FROM feeds WHERE day=? AND source=?", (day,names[0])).fetchone():
+            return  # Existing installations already ran this slot before the upgrade.
+        for name in names:
+            if self.cancel.is_set():
+                return
+            claim = db.execute("""
+                INSERT INTO feeds VALUES(?,?,1,?,?)
+                ON CONFLICT(day,source) DO UPDATE SET attempts=attempts+1,
+                    ready=excluded.ready,message=excluded.message
+                WHERE ready>0 AND ready<=? AND attempts<3 RETURNING attempts
+            """, (day,name,now+600,name+" 조회 중",now)).fetchone()
+            if not claim:
+                continue
+            attempt = claim[0]
+            try:
+                message = self.collect([name],day,fetch)
+            except Exception:
+                message = name+" 조회 실패"
+            if self.cancel.is_set():
+                return
+            ready = 0
+            if message.endswith("조회 실패"):
+                if attempt < 3:
+                    minutes = (5,30)[attempt-1]
+                    ready = now + minutes*60
+                    message += f" ({minutes}분 뒤 재시도)"
+                else:
+                    message += " (오늘 종료)"
+            db.execute("UPDATE feeds SET ready=?,message=? WHERE day=? AND source=? AND attempts=?",
+                       (ready,message,day,name,attempt))
+        db.execute("BEGIN IMMEDIATE")
+        messages = dict(db.execute("SELECT source,message FROM feeds WHERE day=?", (day,)))
+        result = " · ".join(messages.get(name,name+" 대기") for name in names)
+        current = db.execute("SELECT body FROM daily WHERE day=? AND slot=?", (day,slot)).fetchone()
+        if current != (result,):
+            db.execute("INSERT OR REPLACE INTO daily VALUES(?,?,?)",(day,slot,result))
+            db.execute("DELETE FROM daily WHERE day=? AND slot IN (700,730,800,2100,2300)",(day,))
+            db.execute("DELETE FROM feeds WHERE day<?",(day,))
+        db.commit()
+
     def tick(self, now, fetch=request, tasks=()):
         local = now.astimezone(KST)
         day = str(local.date())
@@ -183,12 +229,13 @@ class Journal:
             if self.cancel.is_set() or local.hour*100+local.minute < slot:
                 return
             with closing(self.db()) as db:
+                if slot <= 630:
+                    self._refresh(db,day,slot,action.split(),int(local.timestamp()),fetch)
+                    continue
                 if not db.execute("INSERT OR IGNORE INTO daily VALUES(?,?,?)",(day,slot,"작업 중")).rowcount:
                     continue
                 try:
-                    if slot <= 630:
-                        result = self.collect(action.split(),day,fetch)
-                    elif slot in (700,730):
+                    if slot in (700,730):
                         recent = self.search(kinds=SOURCES,limit=80)
                         recent = [r for r in recent if r[1]==day]
                         interests = " ".join(tasks)[:500]

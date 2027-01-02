@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -17,16 +18,30 @@ class Memory:
         self.facts: list[dict] = []
         if self.facts_path.exists():
             try:
-                self.facts = json.loads(self.facts_path.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
-                # 깨진 파일은 덮어쓰지 않도록 옆에 보관하고 빈 기억으로 시작한다.
-                self.facts_path.replace(self.facts_path.with_suffix(".broken.json"))
+                facts = json.loads(self.facts_path.read_text(encoding="utf-8-sig"))
+                if not isinstance(facts, list):
+                    raise ValueError("목록이 아님")
+                # 손으로 고치다 글만 적은 줄도 받아 준다.
+                facts = [item if isinstance(item, dict) else {"fact": str(item)} for item in facts]
+                self.facts = [{**item, "date": str(item.get("date") or "날짜 모름")} for item in facts
+                              if isinstance(item.get("fact"), str) and item["fact"].strip()]
+            except (ValueError, OSError):  # 깨진 JSON, 다른 글자 방식으로 저장된 파일 모두 ValueError다
+                # 깨진 파일은 덮어쓰지 않도록 옆에 보관하고 빈 기억으로 시작한다. 전에 보관한 것도 남긴다.
+                kept = self.facts_path.with_suffix(".broken.json")
+                if kept.exists():
+                    kept = self.facts_path.with_name(f"memory.broken-{datetime.now():%Y%m%d-%H%M%S}.json")
+                try:
+                    self.facts_path.replace(kept)
+                    print(f"  (기억 파일을 읽지 못해 {kept.name}으로 옮겨 두고 빈 기억으로 시작합니다.)")
+                except OSError:
+                    pass
                 self.facts = []
 
     def _save(self) -> None:
-        self.facts_path.write_text(
-            json.dumps(self.facts, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        # 옆에 다 쓴 다음 바꿔치기한다. 쓰는 도중에 꺼져도 원래 파일이 깨지지 않는다.
+        fresh = self.facts_path.with_name(self.facts_path.name + ".new")
+        fresh.write_text(json.dumps(self.facts, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(fresh, self.facts_path)
 
     def remember(self, fact: str) -> bool:
         """새 사실을 저장한다. 이미 같은 내용이 있으면 False."""

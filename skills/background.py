@@ -101,7 +101,7 @@ def _work(ctx, job: dict, previous=None) -> None:
             line = f"맡기신 {job['title']} 끝났어요. {result}"
     except Exception as exc:  # noqa: BLE001 - 무엇이 잘못돼도 사용자에게는 알려야 한다
         state, result = "failed", type(exc).__name__
-        line = f"맡기신 {job['title']}은 끝내지 못했어요. 다시 시켜 주시면 한 번 더 해 볼게요."
+        line = f"맡기신 ‘{job['title']}’ 작업은 끝내지 못했어요. 다시 시켜 주시면 한 번 더 해 볼게요."
         if previous:
             restore = True
             state, result = "waiting", previous["result"]
@@ -152,7 +152,10 @@ def start_background_task(ctx, title, task):
         }
         JOBS[job["id"]] = job
     _launch(ctx, job)
-    return f"'{job['title']}'을 뒤에서 시작했습니다. 끝나면 먼저 알려 드린다고 한 문장으로 전하고 대화를 이어 가세요."
+    if ctx.origin != "local":  # 끝났다는 말은 컴퓨터 스피커로만 나간다
+        return (f"'{job['title']}' 작업을 뒤에서 시작했습니다. 끝나도 휴대폰으로는 먼저 알리지 못하니, "
+                "나중에 '맡긴 일 어떻게 됐어?'라고 물어봐 달라고 한 문장으로 전하세요.")
+    return f"'{job['title']}' 작업을 뒤에서 시작했습니다. 끝나면 먼저 알려 드린다고 한 문장으로 전하고 대화를 이어 가세요."
 
 
 STATES = {"running": "하는 중", "waiting": "답변 대기", "done": "끝남", "failed": "실패", "cancelled": "취소됨"}

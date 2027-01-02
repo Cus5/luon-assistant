@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import queue
+import re
 from collections import deque
 from difflib import SequenceMatcher
 
@@ -121,6 +122,7 @@ class Transcriber:
 
             self._sr = sr
             self._recognizer = sr.Recognizer()
+            self._recognizer.operation_timeout = 8  # 연결이 멎으면 '알아듣는 중'에서 끝없이 기다리게 된다
         else:
             raise ValueError(f"stt_engine은 google 또는 whisper여야 합니다: {engine}")
 
@@ -137,7 +139,7 @@ class Transcriber:
             return self._recognizer.recognize_google(data, language="ko-KR").strip()
         except sr.UnknownValueError:
             return ""
-        except sr.RequestError as exc:
+        except (sr.RequestError, OSError) as exc:
             raise ConnectionError(f"음성 인식 서버에 연결하지 못했습니다: {exc}") from exc
 
 
@@ -273,6 +275,10 @@ def split_fuzzy(text: str, wake_words: list[str]) -> tuple[bool, str]:
 def split_wake_word(text: str, wake_words: list[str], fuzzy: bool = True) -> tuple[bool, str]:
     """글에서 호출어를 찾는다. (호출어가 있었는지, 호출어를 뺀 나머지 말)을 돌려준다."""
     lowered = text.lower()
+    if "론" in wake_words:
+        match = re.match(r"^\s*론(?:\s*[아야])?(?=$|[\s,.!?~…，。！？:])", text)
+        if match:
+            return True, text[match.end():].strip(" \t\r\n,.!?~…，。！？:")
     for word in sorted((w for w in wake_words if len(w) > 1), key=len, reverse=True):
         index = lowered.find(word)
         if index == -1:

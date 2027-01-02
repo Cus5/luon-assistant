@@ -14,11 +14,15 @@ from PIL import Image, ImageChops, ImageTk
 
 from .icons import glyph, panel
 from .orb import INK, Orb, backdrop
-from .stage import Stage
+from .seen import visible
+from .stage import Stage, guide_rows
 from .shop_canvas import ShopCanvas
+from .explain_canvas import ExplainCanvas
+from assistant import explain as explaining
 from assistant import shop as shopping
-from .morning import KST, claim_day, read_report
-from local_brain import HELP
+from .morning import KST, claim_day, load_report
+from .briefing import accounts
+from .brief_canvas import BriefCanvas
 
 WHITE = "#f4f6ff"
 SUB = "#a0adc5"
@@ -87,14 +91,19 @@ class Window(Stage):
         self.question, self.review = "", None
         self.smooth, self.phase, self.last_frame = 0., .8, 0.
         self.layout = self.status_key = self.last_doc = self.last_render = None
-        self.buttons, self.photos = [], {}
+        self.buttons, self.photos, self.kept = [], {}, {}
+        self.trouble_until = 0.
         self.hovered, self.tip_job = None, None
         self.actions, self.timers = [], []
         self.last_poll = 0.
+        self.seen, self.seen_check = True, 0.
         self.shop = None
         shopping.BOARD.attached = True
+        self.explain = None
+        explaining.BOARD.attached = True
         self.morning_day = self.morning_row = None
         self.morning_manual = False
+        self.brief = None
         self.morning_poll = self.morning_expiry = 0.
         self.entry_hint = ""
         self.c.bind("<Button-1>", self._click)
@@ -103,10 +112,14 @@ class Window(Stage):
         self.c.bind("<MouseWheel>", lambda e: self.log.yview_scroll(-int(e.delta/120)*3, "units"))
         root.bind("<Escape>", lambda _: self.s.hush() or self.go("home"))
         root.bind("<F11>", lambda _: self.fullscreen())
-        root.bind("<Control-Shift-F12>", lambda _: self.s.submit("긴급 정지"))
+        root.bind("<Control-Shift-F12>", lambda _: self.panic())
+        root.bind("<F1>", lambda _: self.go("guide"))
         for key, func in (("m", self.mic), ("h", lambda: self.go("history")), ("t", lambda: self.go("timer")),
-                          ("j", self.mini), ("n", lambda: self.go("notes")), ("l", lambda: self.go("chat"))):
+                          ("j", self.mini), ("n", lambda: self.go("notes")), ("l", lambda: self.go("chat")),
+                          ("g", lambda: self.go("tasks"))):
             root.bind(f"<Control-{key}>", lambda _, fn=func: fn())
+            # 입력 칸에서는 Ctrl+H가 글자 지우기, Ctrl+T가 글자 바꾸기라서, 적던 글이 망가지지 않게 여기서 끝낸다.
+            self.entry.bind(f"<Control-{key}>", lambda _, fn=func: (fn(), "break")[1])
         root.protocol("WM_DELETE_WINDOW", self.close)
         self._resize()
         root.update_idletasks()
@@ -209,7 +222,8 @@ class Window(Stage):
     def picture(self, x, y, img, anchor="center"):
         key = id(img)
         if key not in self.photos:
-            self.photos[key] = (img, ImageTk.PhotoImage(img))
+            # 바로 앞 화면에서 쓰던 그림이면 다시 만들지 않는다(전체 화면 배경은 한 번 만드는 데 30ms 가까이 든다).
+            self.photos[key] = self.kept.pop(key, None) or (img, ImageTk.PhotoImage(img))
         return self.c.create_image(x,y,anchor=anchor,image=self.photos[key][1])
 
     def txt(self, x, y, text, size=14, color=WHITE, align="center", bold=False, **kw):
@@ -234,6 +248,8 @@ class Window(Stage):
         self.status_key = None
 
     def go(self, page):
+        if getattr(self, "brief", None):
+            self.brief.close()
         if self.question:
             return
         if page != "chat":
@@ -265,7 +281,19 @@ class Window(Stage):
         self.root.attributes("-topmost", self.pinned)
         self.layout = None
 
+    def panic(self):
+        """긴급 정지. 떠 있던 확인 질문도 함께 거둔다(남겨 두면 눌러도 아무 일도 없는 단추가 된다)."""
+        if self.question:
+            self.question, self.layout = "", None
+        self.s.submit("긴급 정지")
+
     def mini(self):
+        if self.brief:
+            self.brief.close()
+        if self.shop:
+            self.shop.close()
+        if self.explain:
+            self.explain.close()
         if not self.question:
             self.compact = not self.compact
             self._resize()
@@ -291,11 +319,22 @@ class Window(Stage):
         self.orb_item = self.c.create_image(x, y)
         self.last_frame = 0
 
+    def _watched(self, now):
+        """움직이는 그림이 지금 사용자 눈에 보이는가. 다른 화면이나 다른 창에 완전히 덮여 있으면 그리지 않는다."""
+        if self.shop or self.brief or getattr(self, "explain", None):
+            return False
+        if now >= self.seen_check and self.orb_item:
+            self.seen_check = now + .5
+            x, y = self.c.coords(self.orb_item)
+            reach = (self.orb_zoom or self.orb.size) * .3
+            self.seen = visible(self.root, [(x, y)] + [(x + a * reach, y + b * reach) for a in (-1, 1) for b in (-1, 1)])
+        return self.seen
+
     def _animate(self, now):
-        if not self.orb_item or self.root.state() != "normal":
+        if not self.orb_item or self.root.state() != "normal" or not self._watched(now):
             return
         state = self.s.state
-        idle = state in ("keyboard", "standby", "starting")
+        idle = state in ("keyboard", "standby", "starting", "confirm", "failed", "closing")  # 기다리는 동안은 천천히
         if now-self.last_frame < ((1/8 if idle else 1/20) if self.orb_zoom else (1/13 if idle else 1/26)):
             return
         self.phase += min(.1, now-self.last_frame) * (.44 if idle else 1.85 if state=="thinking" else 1.)
@@ -398,7 +437,9 @@ class Window(Stage):
             for x,icon,text,target in ((76,"note","메모","notes"),(193,"timer","타이머","timer"),(339,"check","목표와 학습","tasks")):
                 self.pill(x,461,148 if x==339 else 106,text,lambda p=target:self.go(p),icon)
         elif page == "guide":
-            self._document([("루온 사용법",HELP), ("단축키", "Ctrl+M  마이크 전환    ·    Ctrl+J  미니 창\nCtrl+H  대화 기록    ·    Esc  처음으로")],124,532)
+            self._document(guide_rows(self.name, getattr(self.s, "local", False),
+                                      "Ctrl+M  마이크 전환    ·    Ctrl+J  미니 창\nCtrl+H  대화 기록    ·    Esc  처음으로\n"
+                                      "F1  사용 방법    ·    Ctrl+G  목표와 학습"),124,532)
         elif page == "history":
             items = self.s.ctx.memory.recent_exchanges(100) if self.s.ctx else []
             rows = []
@@ -502,7 +543,13 @@ class Window(Stage):
         if hasattr(self,"hint"):
             self.hint.destroy()
         self.c.delete("all")
-        self.photos.clear()
+        self.kept, self.photos = self.photos, {}
+        try:
+            self._paint()
+        finally:
+            self.kept = {}
+
+    def _paint(self):
         self.buttons.clear()
         self.status_key = None
         self.layout = (self.page,self.compact,self.s.mic,self.s.provider,self.question)
@@ -543,7 +590,13 @@ class Window(Stage):
     def add_timer(self, text):
         from local_tools import duration
         sec = duration(text)
-        if not self.s.ctx or not 1 <= sec <= 86400 or len(self.s.ctx.timers.list()) >= 12:
+        if not self.s.ctx:
+            self.show("아직 준비하고 있어요. 잠시 뒤에 다시 해 주세요.")
+            return False
+        if not sec:
+            self.show("‘3분 20초’처럼 시간·분·초를 붙여 적어 주세요.")
+            return False
+        if not 1 <= sec <= 86400 or len(self.s.ctx.timers.list()) >= 12:
             self.show("1초부터 24시간까지 12개만 설정할 수 있어요.")
             return False
         self.s.ctx.timers.add(sec,"타이머")
@@ -554,7 +607,12 @@ class Window(Stage):
     def request(self, text):
         if self.s.submit(text):
             self.entry.delete(0,"end")
-            self.go(self.talk)
+            if self.page != self.talk or self.compact:
+                self.go(self.talk)
+        elif self.s.state == "failed":
+            self.show("시작하지 못했어요. 루온을 다시 실행해 주세요.", 6)
+        elif not self.s.brain:
+            self.show("아직 준비하고 있어요. 잠시 뒤에 다시 보내 주세요.")
         else:
             self.show("진행 중인 작업이 끝나면 다시 보내 주세요.")
 
@@ -582,12 +640,16 @@ class Window(Stage):
             self.morning_expiry = time.monotonic() + 300
             self.go("chat")
         elif kind == "morning":
-            self.morning_manual = True
+            self.morning_manual = not self.brief  # 이미 떠 있으면 닫은 뒤에 또 열리지 않게 한다
         elif kind == "close":
             self.root.after(900,self.close)
         elif kind == "confirm":
             if self.shop:
                 self.shop.close()   # 확인 질문은 이 화면 아래에 있다
+            if self.explain:
+                self.explain.close()
+            if getattr(self, "brief", None):
+                self.brief.close()
             if self.compact:
                 self.mini()
             self.question = value
@@ -615,10 +677,10 @@ class Window(Stage):
             self.messages = self.messages[-120:]
             if kind != "user":
                 self.last = value
-            if kind in ("alarm","error") or self.page=="home":
-                if not self.compact:
-                    self.go(self.talk)
-            self.layout = None
+            if (kind in ("alarm","error") or self.page=="home") and not self.compact:
+                self.go(self.talk)   # 여기서 이미 다시 그린다
+            else:
+                self.layout = None
 
     def chat_rows(self):
         if self.morning_row:
@@ -629,7 +691,9 @@ class Window(Stage):
         if self.morning_row and now >= self.morning_expiry:
             self.morning_row = self.last_doc = self.layout = None
             self.last_render = None
-        if self.question or (not self.morning_manual and now < self.morning_poll):
+        if self.question or self.brief or (not self.morning_manual and
+                (now < self.morning_poll or self.compact or self.entry.get() or getattr(self, "shop", None)
+                 or getattr(self, "explain", None))):
             return
         self.morning_poll = now + 1
         source = getattr(self.s.config, "morning_report", "")
@@ -647,37 +711,98 @@ class Window(Stage):
             self.morning_day = clock.date()
         if due or self.morning_manual:
             self.morning_manual = False
-            self.morning_row = ("아침 브리핑  ·  읽기 전용", read_report(source, clock))
-            self.morning_expiry = now + 60
-            self.go("chat")
+            if self.compact:
+                self.mini()
+            if getattr(self, "shop", None):
+                self.shop.close()   # 두 화면이 겹쳐 하나가 가려지지 않게 한다
+            if getattr(self, "explain", None):
+                self.explain.close()
+            self.brief = BriefCanvas(self, accounts(load_report(source), clock))
 
     def _shopping(self, kind, value):
         """물건 찾기 화면을 띄우거나(show), 하나를 크게 보이거나(detail), 비교표로 돌아간다(back)."""
         if kind == "show":
             if self.compact:
                 self.mini()
+            if self.explain:
+                self.explain.close()   # 한 번에 한 화면만 띄운다
             if self.shop:
                 self.shop.show(value)
             else:
                 self.shop = ShopCanvas(self, value)
-        elif self.shop:
-            self.shop.detail(value) if kind == "detail" else self.shop.back()
+        else:
+            if not self.shop and shopping.BOARD.result:
+                # 화면을 닫은 뒤에 "2번 자세히"라고 하면, 찾아 둔 것으로 화면을 다시 띄운다.
+                if self.compact:
+                    self.mini()
+                self.shop = ShopCanvas(self, shopping.BOARD.result)
+            if self.shop:
+                self.shop.detail(value) if kind == "detail" else self.shop.back()
+
+    def _explaining(self, kind, value):
+        """설명 화면을 띄우거나(show), 하는 법에서 지금 보는 단계를 옮긴다(step)."""
+        if kind == "show":
+            if self.compact:
+                self.mini()
+            if self.shop:
+                self.shop.close()   # 한 번에 한 화면만 띄운다
+            if getattr(self, "brief", None):
+                self.brief.close()
+            if self.explain:
+                self.explain.show(value)
+            else:
+                self.explain = ExplainCanvas(self, value)
+        elif self.explain:
+            self.explain.select(value)
 
     def tick(self):
+        """화면을 한 번 챙기고 다음 차례를 잡는다. 한 번 잘못돼도 화면이 영영 멈추지 않게 한다."""
+        try:
+            self._tick()
+        except tk.TclError:
+            if not self._alive():
+                return  # 창이 닫혔다
+        except Exception as exc:  # noqa: BLE001
+            now = time.monotonic()
+            if now >= self.trouble_until:
+                self.trouble_until = now + 10
+                try:
+                    self.show(f"화면을 그리다 문제가 생겼어요. ({type(exc).__name__})", 6)
+                except Exception:  # noqa: BLE001
+                    pass
+        try:
+            self.root.after(36 if self.root.state()=="normal" else 200,self.tick)  # 가려져 있어도 답과 소리 크기 표시는 제때 챙긴다
+        except tk.TclError:
+            pass
+
+    def _alive(self):
+        try:
+            return bool(self.root.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def _tick(self):
         now = time.monotonic()
         while True:
             try:
                 self._event(*self.s.events.get_nowait())
             except queue.Empty:
                 break
-        order = shopping.BOARD.take()
+        order = None if self.question else shopping.BOARD.take()   # 확인 질문 위에 다른 화면을 덮지 않는다
         if order:
             self._shopping(*order)
+        order = None if self.question else explaining.BOARD.take()
+        if order:
+            self._explaining(*order)
         self._morning(now)
         if self.layout != (self.page,self.compact,self.s.mic,self.s.provider,self.question):
             self.draw()
         if self.shop:
             self.shop.hold()   # 다시 그리면 새 위젯이 이 화면 위로 올라온다
+        elif getattr(self, "explain", None):
+            self.explain.hold()
+        elif self.brief:
+            tk.Misc.lift(self.brief)
         if self.question and self.staged:
             self._animate(now)
         if not self.question:
@@ -686,7 +811,6 @@ class Window(Stage):
             if self.page=="timer" and not self.compact and now-self.last_poll>.4:
                 self._timers()
                 self.last_poll = now
-        self.root.after(36 if self.root.state()=="normal" else 200,self.tick)
 
     def close(self):
         self.s.close()
@@ -694,5 +818,6 @@ class Window(Stage):
 
     def run(self):
         self.last_render = None
+        self.entry.focus_set()   # 켜자마자 바로 적을 수 있게
         self.tick()
         self.root.mainloop()
