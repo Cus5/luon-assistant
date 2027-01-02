@@ -34,6 +34,17 @@ def test_priorities():
     assert len(checks)==3 and checks[0][2] and checks[1][2] and "미체결" in checks[2][0]
 
 
+def test_counts_are_local_to_selected_account():
+    first,second,third = accounts(dict(as_of=NOW.isoformat(),open_orders=4,previous_fills=6,accounts=[
+        dict(currency="KRW",orders=[dict(name="가상",quantity=2,limit=30)],fills=[{}]),
+        dict(orders=[],fills=[]),dict(total=100)]),NOW)
+    assert first.orders[0][-2:] == ("2주","30원")
+    assert (first.open_count,first.fill_count)==("1","1")
+    assert (second.open_count,second.fill_count)==("0","0")
+    assert not any("미체결" in title for title,_,_ in second.checks)
+    assert (third.open_count,third.fill_count)==(UNKNOWN,UNKNOWN)
+
+
 def test_canvas():
     try:
         root = tk.Tk()
@@ -52,6 +63,11 @@ def test_canvas():
             canvas.winfo_width = lambda:w
             canvas.winfo_height = lambda:h
             canvas.paint()
+            if w==446:
+                for item in canvas.find_all():
+                    if canvas.type(item)=="text" and 148 <= canvas.coords(item)[1] <= 522:
+                        _,top,_,bottom = canvas.bbox(item)
+                        assert top>=148 and bottom<=522
             assert canvas.limit>0
             canvas.move(1)
             assert canvas.offset>0

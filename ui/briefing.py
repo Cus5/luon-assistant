@@ -22,7 +22,15 @@ def fmt(n, signed=False):
 
 
 def percent(n):
-    return UNKNOWN if n is None else f"{n:.2f}%"
+    return UNKNOWN if n is None else ("+" if n > 0 else "") + f"{n:.2f}%"
+
+
+def share(n):
+    return UNKNOWN if n is None else f"{n:.1f}%"
+
+
+def with_unit(value, unit):
+    return value if value == UNKNOWN else value + unit
 
 
 def rows(data, key):
@@ -97,11 +105,20 @@ class Page:
         self.state = state if self.when != UNKNOWN else UNKNOWN
         error = data.get("recent_error")
         self.error = ("있음" if error else "없음") if type(error) is bool else UNKNOWN
-        def count(key, items):
+        def count(key, detail):
+            items = account.get(detail)
+            if isinstance(items, list) and all(isinstance(row,dict) for row in items):
+                return str(len(items))
+            if isinstance(data.get("accounts"), list) and len(data["accounts"]) > 1:
+                return UNKNOWN
             n = data.get(key)
-            return str(n) if type(n) is int and 0 <= n < 10**8 else (str(len(items)) if 0 < len(items) < 50 else UNKNOWN)
-        self.open_count = count("open_orders", self.orders)
-        self.fill_count = count("previous_fills", self.fills)
+            return str(n) if type(n) is int and 0 <= n < 10**8 else UNKNOWN
+        self.open_count = count("open_orders", "orders")
+        self.fill_count = count("previous_fills", "fills")
+        self.orders = [(name,side,with_unit(q,"주"),with_unit(price,self.unit))
+                       for name,side,q,price in self.orders]
+        self.fills = [(clock,name,side,with_unit(q,"주"),with_unit(price,self.unit),with_unit(amount,self.unit))
+                      for clock,name,side,q,price,amount in self.fills]
         checks = []
         if at.date() < now.astimezone(KST).date() or data.get("delayed") is True:
             checks.append(("자료가 오래됐어요", f"기준 {at:%m/%d %H:%M}", True))
@@ -111,7 +128,7 @@ class Page:
             checks.append((f"미체결 주문 {self.open_count}건", "  ".join(self.orders[0]) if self.orders else "", False))
         worst = min((r for r in self.holdings if r[4] is not None and r[4] <= -5), key=lambda r:r[4], default=None)
         if worst:
-            checks.append((worst[0], "평가 수익률  " + percent(worst[4]), False))
+            checks.append((worst[0], f"평가 수익률 {percent(worst[4])} · 하락률이 가장 커요", False))
         if self.total is None:
-            checks.append(("총평가 자료 누락", UNKNOWN, True))
+            checks.insert(0, ("총평가 자료 누락", UNKNOWN, True))
         self.checks = checks[:3] or [("확인할 것이 없어요", "", False)]

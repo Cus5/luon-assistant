@@ -1,9 +1,9 @@
 """Design C. This canvas is never included in chat, speech or clipboard text."""
 import tkinter as tk
 from datetime import datetime
-from PIL import ImageTk
+from PIL import Image, ImageChops, ImageTk
 
-from .briefing import fmt, percent
+from .briefing import fmt, percent, share, with_unit
 from .morning import UNKNOWN, KST
 from .stage import ACCENT, ALERT, MID, HI, LOW, LINE, INK, DIN, WEEKDAYS, Orb
 
@@ -67,7 +67,7 @@ class BriefCanvas(tk.Canvas):
             self.itemconfigure(item, font=(face, -size, "bold" if bold else "normal"))
             bounds = self.bbox(item)
             if not bounds or bounds[2]-bounds[0] <= width*self.scale or size == 1:
-                return
+                return bounds
             size = max(1, min(size-1, int(size*width*self.scale/(bounds[2]-bounds[0]))))
 
     def box(self, x, y, w, h, color=LINE):
@@ -125,7 +125,8 @@ class BriefCanvas(tk.Canvas):
         t, p = self.text, self.p
         now = datetime.now(KST)
         t(72,54,"LUON",32,125,HI,False,True)
-        self.orb = ImageTk.PhotoImage(Orb(max(24,round(48*self.scale))).render(0))
+        icon = Orb(max(24,round(48*self.scale))).render(0)
+        self.orb = ImageTk.PhotoImage(ImageChops.add(icon,Image.new("RGB",icon.size,INK)))
         self.create_image(self.x+230*self.scale,self.y+54*self.scale,image=self.orb)
         t(270,54,"읽기 전용",18,200,MID)
         t(1820,54,f"{now:%Y.%m.%d   %H:%M}",23,350,MID,True)
@@ -133,8 +134,9 @@ class BriefCanvas(tk.Canvas):
         t(72,199,f"{now.month}월 {now.day}일 {WEEKDAYS[now.weekday()]}요일",30,520,HI,False,True)
         t(72,242,self.label,17,520,MID)
         t(72,311,"총평가",20,520,MID)
-        t(72,383,fmt(p.total),88,452)
-        t(592,399,p.unit,28,60,MID,True)
+        edge = t(72,383,fmt(p.total),88,452)
+        if p.total is not None:
+            t((edge[2]-self.x)/self.scale+6,399,p.unit,28,60,MID)
         t(72,460,self.diff,26,520,tint(p.delta))
         if p.note:
             self.box(72,502,3,32,ACCENT)
@@ -153,8 +155,9 @@ class BriefCanvas(tk.Canvas):
             if i:
                 self.box(x-21,145,1,94)
             t(x,157,title,18,245,MID)
-            t(x,209,fmt(value,i>=2),34,195,tint(value) if i>=2 else HI)
-            t(x+203,211,p.unit,16,45,MID)
+            edge = t(x,209,fmt(value,i>=2),34,195,tint(value) if i>=2 else HI)
+            if value is not None:
+                t((edge[2]-self.x)/self.scale+4,211,p.unit,16,45,MID)
         self.limit = max(0,len(p.holdings)-5,len(p.fills)-4,len(p.orders)-3)
         self.offset = min(self.offset,self.limit)
         def section(x,y,title,width):
@@ -170,7 +173,8 @@ class BriefCanvas(tk.Canvas):
                 t(x,360,("종목","수량","평가 금액","평가 손익","수익률","비중")[j],16,width,MID,j>0)
             for i,(name,q,v,profit,rate,weight) in enumerate(part(p.holdings,5)):
                 y = 411+i*51
-                for j,val in enumerate((name,q,fmt(v),fmt(profit,True),percent(rate),percent(weight))):
+                for j,val in enumerate((name,with_unit(q,"주"),with_unit(fmt(v),p.unit),
+                                        with_unit(fmt(profit,True),p.unit),percent(rate),share(weight))):
                     x,width = cols[j]
                     t(x,y,val,21,width,tint(profit) if j in (3,4) else HI,j>0)
                 if weight is not None:
@@ -192,33 +196,34 @@ class BriefCanvas(tk.Canvas):
 
     def small(self):
         t,p = self.text,self.p
-        lines = [("총평가",fmt(p.total)+" "+p.unit,HI), (self.diff,"",tint(p.delta))]
+        lines = [("총평가",with_unit(fmt(p.total),p.unit),HI), (self.diff,"",tint(p.delta))]
         if p.note:
             lines.append((p.note,"",HI))
+        for i,(title,value) in enumerate(self.metrics):
+            lines.append((title,with_unit(fmt(value,i>=2),p.unit),tint(value) if i>=2 else HI))
         lines.append(("오늘 확인할 것","",ACCENT))
         for title,detail,alert in p.checks:
             lines.append((title,"",ALERT if alert else HI))
             if detail:
                 lines.append((detail,"",MID))
-        for i,(title,value) in enumerate(self.metrics):
-            lines.append((title,fmt(value,i>=2),tint(value) if i>=2 else HI))
         if p.holdings:
             lines.append(("보유 종목","",ACCENT))
         for name,q,v,profit,rate,weight in p.holdings:
-            lines.extend([(name,fmt(v),HI),(q+"주 · "+percent(weight),fmt(profit,True)+"  "+percent(rate),tint(profit))])
+            lines.extend([(name,with_unit(fmt(v),p.unit),HI),
+                          (with_unit(q,"주")+" · "+share(weight),with_unit(fmt(profit,True),p.unit)+"  "+percent(rate),tint(profit))])
         for title,count,items in [("직전 거래일 체결",p.fill_count,p.fills),("미체결 주문",p.open_count,p.orders)]:
             lines.append((title,count,ACCENT))
             lines.extend(("  ".join(row),"",HI) for row in items)
         lines.append((self.status,"",MID))
         graph = sum(v is not None for v in p.series)>1
-        self.limit = max(0,len(lines)*44+(153 if graph else 0)-370)
+        self.limit = max(0,len(lines)*44+(176 if graph else 0)-352)
         self.offset = min(self.offset,self.limit)
         for i,(label,value,color) in enumerate(lines):
             y = 170+i*44-self.offset
-            if 120 < y < 550:
+            if 166 <= y <= 504:
                 t(24,y,label,17,174 if value else 398,MID if value else color)
                 if value:
-                    t(422,y,value,26 if not i else 18,216,color,True)
+                    t(422,y,value,31 if not i else 18,216,color,True)
         if graph:
             self.graph(24,199+len(lines)*44-self.offset,398,84)
         self.box(0,0,446,148,INK)
