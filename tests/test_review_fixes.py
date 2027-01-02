@@ -465,3 +465,11 @@ def test_failed_session_refuses_input_instead_of_swallowing_it(tmp_path):
     assert session.submit("안녕") is False and session.requests.empty()
     session.state = "keyboard"
     assert session.submit("안녕") is True
+
+
+def test_particles_follow_the_last_sound():
+    from local_brain import josa
+
+    assert [josa(w, "을", "를") for w in ("숙제", "운동", "빨래 돌리기", "report")] == ["를", "을", "를", "을"]
+    assert [josa(w, "으로", "로") for w in ("아침 준비", "공부 장소", "서울", "집")] == ["로", "로", "로", "으로"]
+    assert josa("루온", "이에요", "예요") == "이에요" and josa("루나", "이에요", "예요") == "예요"
