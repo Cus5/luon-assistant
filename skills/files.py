@@ -7,6 +7,7 @@
 import json
 import os
 import re
+import shutil
 import sys
 import time
 import zipfile
@@ -27,6 +28,8 @@ FOLDER_NAMES = {
     "동영상": "Videos", "비디오": "Videos", "videos": "Videos",
     "음악": "Music", "music": "Music",
 }
+# 말로 부르는 폴더의 실제 이름들. OneDrive가 바탕화면·문서를 옮기면 한글 이름이 되기도 한다.
+REAL_NAMES = {"Desktop": ("Desktop", "바탕 화면"), "Documents": ("Documents", "문서"), "Pictures": ("Pictures", "사진")}
 KINDS = {
     "document": {".txt", ".md", ".doc", ".docx", ".hwp", ".hwpx", ".pdf", ".ppt", ".pptx", ".xls", ".xlsx", ".csv", ".rtf"},
     "image": {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".heic", ".svg"},
@@ -68,7 +71,7 @@ def resolve(text: str) -> Path:
     first, _, rest = text.partition("/")
     folder = FOLDER_NAMES.get(first.replace(" ", "").lower())
     if folder:
-        base = next((p for p in known_folders() if p.name == folder), home() / folder)
+        base = next((p for p in known_folders() if p.name in REAL_NAMES.get(folder, (folder,))), home() / folder)
         return (base / rest).resolve() if rest else base.resolve()
     path = Path(text).expanduser()
     return (path if path.is_absolute() else home() / path).resolve()
@@ -241,6 +244,9 @@ def open_file(ctx, path):
     target = resolve(path)
     if not target.exists():
         return f"'{target}'을(를) 찾지 못했습니다."
+    if target.is_file() and target.suffix.lower() in works.RUNNABLE:
+        if not ctx.confirm(f"'{target.name}'은 열면 바로 실행되는 파일입니다. 실행할까요?"):
+            return "실행하지 않았습니다."
     works.open_path(target)
     return f"'{target.name}'을(를) 열었습니다."
 
@@ -261,6 +267,25 @@ def free_name(target: Path) -> Path:
     return candidate
 
 
+def why(exc: Exception) -> str:
+    """옮기지 못한 까닭을 듣기 쉬운 말로."""
+    if isinstance(exc, PermissionError):
+        return str(exc) if "옮기면 안 되는" in str(exc) else "다른 프로그램이 쓰는 중이거나 권한이 없음"
+    if isinstance(exc, FileNotFoundError):
+        return "파일이 없음"
+    return "옮기지 못함"
+
+
+def named(paths: list, what: str) -> str:
+    """확인 질문에 넣을 말. 한두 개면 이름을 불러 주어, 잘못 고른 것을 사용자가 알아챌 수 있게 한다."""
+    names = [Path(str(p).replace("\\", "/")).name or str(p) for p in paths]
+    if len(names) == 1:
+        return f"'{names[0]}' {what}"
+    if len(names) == 2:
+        return f"'{names[0]}'과 '{names[1]}' {what}"
+    return f"'{names[0]}' 등 {len(names)}개 {what}" if names else f"{what} 0개"
+
+
 def move_all(ctx, pairs: list[tuple[Path, Path]]) -> tuple[list, list]:
     """(원래 자리, 새 자리) 목록대로 옮기고, 되돌릴 수 있게 기록한다. (옮긴 것, 못 옮긴 것)을 돌려준다."""
     done, failed = [], []
@@ -270,10 +295,10 @@ def move_all(ctx, pairs: list[tuple[Path, Path]]) -> tuple[list, list]:
                 raise PermissionError("옮기면 안 되는 폴더")
             target.parent.mkdir(parents=True, exist_ok=True)
             target = free_name(target)
-            source.rename(target)
+            shutil.move(str(source), str(target))  # 다른 드라이브로도 옮겨진다(rename은 같은 드라이브 안에서만 된다)
             done.append((str(source), str(target)))
         except OSError as exc:
-            failed.append(f"{source.name}: {type(exc).__name__}")
+            failed.append(f"{source.name}({why(exc)})")
     if done:
         with moves_log(ctx).open("a", encoding="utf-8") as log:
             log.write(json.dumps({"at": datetime.now().isoformat(timespec="seconds"), "moves": done}, ensure_ascii=False) + "\n")
@@ -306,7 +331,7 @@ def report(done: list, failed: list) -> str:
         }
     },
     ["moves"],
-    confirm=lambda args: f"파일 {len(args.get('moves') or [])}개를 옮길까요?",
+    confirm=lambda args: named([m.get("source", "") for m in args.get("moves") or [] if isinstance(m, dict)], "파일을 옮길까요?"),
 )
 def move_files(ctx, moves):
     pairs = []
@@ -365,7 +390,7 @@ def undo_file_moves(ctx):
             if Path(source).exists():
                 raise FileExistsError
             Path(source).parent.mkdir(parents=True, exist_ok=True)
-            Path(target).rename(source)
+            shutil.move(str(target), str(source))
             back += 1
         except OSError:
             failed += 1
@@ -386,10 +411,19 @@ def send_to_recycle_bin(paths: list[Path]) -> None:
         ]
 
     # FO_DELETE = 3, 휴지통으로(0x40) + 묻지 않음(0x10) + 창 없음(0x4) + 오류 창 없음(0x400)
-    operation = SHFILEOPSTRUCTW(None, 3, "\0".join(str(p) for p in paths) + "\0\0", None, 0x40 | 0x10 | 0x4 | 0x400, False, None, None)
+    # + 휴지통에 못 들어가 완전히 지워질 때는 Windows가 직접 묻게 함(0x4000)
+    operation = SHFILEOPSTRUCTW(None, 3, "\0".join(str(p) for p in paths) + "\0\0", None,
+                                0x40 | 0x10 | 0x4 | 0x400 | 0x4000, False, None, None)
     code = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(operation))
     if code:
         raise OSError(f"휴지통으로 보내지 못했습니다 (오류 {code})")
+
+
+def has_recycle_bin(path: Path) -> bool:
+    """이 경로가 휴지통이 있는 곳(컴퓨터에 붙은 디스크)인지. USB 메모리나 네트워크 드라이브는 지우면 바로 없어진다."""
+    import ctypes
+
+    return ctypes.windll.kernel32.GetDriveTypeW(str(Path(path).anchor)) == 3  # DRIVE_FIXED
 
 
 @skill(
@@ -397,7 +431,7 @@ def send_to_recycle_bin(paths: list[Path]) -> None:
     "파일이나 폴더를 휴지통으로 보낸다. 완전히 지우지 않으므로 휴지통에서 다시 꺼낼 수 있다. 실행 전에 사용자에게 확인한다.",
     {"paths": {"type": "array", "items": {"type": "string"}, "description": "휴지통으로 보낼 경로들"}},
     ["paths"],
-    confirm=lambda args: f"{len(args.get('paths') or [])}개를 휴지통으로 보낼까요?",
+    confirm=lambda args: named(args.get("paths") or [], "휴지통으로 보낼까요?"),
 )
 def trash_files(ctx, paths):
     if not IS_WINDOWS:
@@ -408,5 +442,9 @@ def trash_files(ctx, paths):
         return f"찾지 못한 것이 있어 아무것도 지우지 않았습니다: {', '.join(missing[:5])}"
     if any(is_protected(p) or is_whole_library(p) for p in targets):
         return "Windows나 프로그램이 쓰는 폴더, 그리고 바탕화면·문서 같은 폴더 자체는 지우지 않습니다."
+    loose = [p.name for p in targets if not has_recycle_bin(p)]
+    if loose:
+        return ("USB 메모리나 네트워크 드라이브에는 휴지통이 없어서, 보내면 되살릴 수 없게 지워집니다. "
+                f"그래서 지우지 않았습니다: {', '.join(loose[:5])}. 꼭 지워야 하면 사용자가 직접 지워야 합니다.")
     send_to_recycle_bin(targets)
     return f"{len(targets)}개를 휴지통으로 보냈습니다."

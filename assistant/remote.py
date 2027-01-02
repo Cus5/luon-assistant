@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import hmac
 import html
@@ -41,7 +42,8 @@ PASSWORD_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # 헷갈리는 글자(i, 
 # AI가 만든 웹페이지는 서버와 다른 출처로 격리해, 그 안의 스크립트가 로그인한 사용자인 척 요청하지 못하게 한다.
 SANDBOX = "sandbox allow-scripts allow-downloads allow-forms allow-modals allow-pointer-lock"
 # 휴대폰에서 내려받을 수 있는 파일과, 버튼에 적을 이름.
-DOWNLOADS = {".stl": "3D 프린터용 STL", ".obj": "편집용 OBJ", ".py": "코드", ".md": "글 원본", ".svg": "그림 파일"}
+DOWNLOADS = {".stl": "3D 프린터용 STL", ".obj": "편집용 OBJ", ".py": "코드", ".md": "글 원본", ".svg": "그림 파일",
+             ".pptx": "파워포인트 파일"}
 
 
 def load_password(data_dir: Path) -> tuple[str, str]:
@@ -286,12 +288,15 @@ class Remote:
 
     def describe_work(self, meta: dict) -> dict:
         base = "/works/" + urllib.parse.quote(meta["slug"]) + "/"
+        main = meta["main"]
+        if not main.endswith(".html") and (works.folder_of(self.data_dir, meta) / "index.html").is_file():
+            main = "index.html"  # 발표 자료처럼 본체가 파일인 작업물은 미리 보기 화면을 열어 준다
         return {
             "title": meta["title"],
             "kind": works.KINDS.get(meta["kind"], meta["kind"]),
             "note": meta.get("note", ""),
             "updated": meta.get("updated", ""),
-            "url": base + urllib.parse.quote(meta["main"]),
+            "url": base + urllib.parse.quote(main),
             "files": [
                 {"name": DOWNLOADS[Path(name).suffix], "url": base + urllib.parse.quote(name)}
                 for name in meta.get("files", [])
@@ -396,14 +401,18 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- 보내기 ---------------------------------------------------------
 
-    def send(self, status: int, body: bytes, content_type: str, headers: dict | None = None) -> None:
+    def send(self, status: int, body: bytes, content_type: str, headers: dict | None = None, shrink: bool = False) -> None:
+        headers = dict(headers or {})
+        if shrink and len(body) > 4096 and "gzip" in self.headers.get("Accept-Encoding", "").lower():
+            body = gzip.compress(body, 5)  # 3D 화면은 모양 자료가 통째로 들어 있어 수백 KB다
+            headers["Content-Encoding"] = "gzip"
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        for key, value in (headers or {}).items():
+        for key, value in headers.items():
             self.send_header(key, value)
         self.end_headers()
         if self.command != "HEAD":
@@ -514,7 +523,7 @@ class Handler(BaseHTTPRequestHandler):
             )
             # 이름은 주소의 마지막 부분(model.stl 등)을 따른다. 한글 이름을 실어 보내면 이름을 잃는 브라우저가 있다.
             headers["Content-Disposition"] = "attachment"
-        self.send(200, target.read_bytes(), content_type, headers)
+        self.send(200, target.read_bytes(), content_type, headers, shrink=suffix in (".html", ".htm"))
 
     def do_POST(self) -> None:  # noqa: N802
         if not self.same_origin():

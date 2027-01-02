@@ -9,6 +9,7 @@ import urllib.parse
 import webbrowser
 from pathlib import Path
 
+from assistant import works
 from assistant.skills import skill
 
 IS_WINDOWS = sys.platform == "win32"
@@ -87,6 +88,11 @@ def open_app(ctx, name):
     if target is None:
         shortcut = find_shortcut(name, start_menu_folders())
         target = str(shortcut) if shortcut else name
+        scripts = works.RUNNABLE - {".exe", ".com"}
+        if not shortcut and (Path(name).suffix.lower() in scripts or any(mark in name for mark in "/\\")):
+            # 프로그램 이름이 아니라 파일 경로다. AI가 쓴 코드일 수 있으니 먼저 묻는다.
+            if not ctx.confirm(f"'{Path(name).name}' 파일을 실행할까요?"):
+                return "실행하지 않았습니다."
     try:
         os.startfile(target)
     except OSError:
@@ -238,12 +244,20 @@ def lock_pc(ctx):
 def power_off(ctx, mode):
     _need_windows()
     flag = "/r" if mode == "restart" else "/s"
-    subprocess.run(["shutdown", flag, "/t", "30"], check=True)
+    code = subprocess.run(["shutdown", flag, "/t", "30"], capture_output=True).returncode
+    if code == 1190:
+        return "이미 끄기가 예약돼 있습니다. 취소하려면 cancel_power_off를 씁니다."
+    if code:
+        raise OSError(f"끄기를 예약하지 못했습니다 (오류 {code})")
     return "30초 뒤에 실행됩니다. 취소하려면 cancel_power_off를 씁니다."
 
 
 @skill("cancel_power_off", "예약된 컴퓨터 끄기나 다시 시작을 취소한다.")
 def cancel_power_off(ctx):
     _need_windows()
-    subprocess.run(["shutdown", "/a"], check=True)
+    code = subprocess.run(["shutdown", "/a"], capture_output=True).returncode
+    if code == 1116:
+        return "예약된 끄기가 없습니다."
+    if code:
+        raise OSError(f"취소하지 못했습니다 (오류 {code})")
     return "취소했습니다."

@@ -99,7 +99,7 @@ def build_3d(ctx, title, parts, refresh: bool = False):
     if refresh and meta["slug"] in OPENED and ctx.origin == "local":
         ctx.produced.append(meta["slug"])
         send_view(folder, {"reload": True})
-        shown = "열려 있는 3D 화면이 새 모양으로 바뀝니다."
+        shown = "3D 화면이 열려 있으면 새 모양으로 바뀝니다. 화면을 닫았다면 open_work로 다시 엽니다."
     else:
         if not (folder / "command.js").exists():
             send_view(folder, {})
@@ -232,6 +232,13 @@ def edit_3d(ctx, title="", scale=None, stretch=None, parts=None):
     if scale is None and not parts:
         return "무엇을 바꿀지(scale 또는 parts)를 정해야 합니다."
     design = _load_design(ctx, meta)
+    if isinstance(parts, str):  # 목록을 글로 감싸 보내는 AI도 있다.
+        try:
+            parts = json.loads(parts)
+        except json.JSONDecodeError:
+            return "parts는 바꿀 부품 목록이어야 합니다."
+    if parts and not (isinstance(parts, list) and all(isinstance(p, dict) for p in parts)):
+        return "parts는 바꿀 부품 목록이어야 합니다."
     try:
         if parts:
             sizes = {p["name"]: p for p in cad.summarize(cad.build_parts(design))["parts"]}
@@ -321,7 +328,7 @@ def view_3d(ctx, title="", view=None, turn=None, tilt=None, zoom=None, spin=None
         OPENED.add(meta["slug"])
         time.sleep(1.5)  # 화면이 뜰 시간을 준다
     send_view(folder, command)
-    return f"'{meta['title']}' 화면에 전했습니다. 화면을 닫아 두었다면 show_work로 다시 열어야 보입니다."
+    return f"'{meta['title']}' 화면에 전했습니다. 화면을 닫아 두었다면 open_work로 다시 열어야 보입니다."
 
 
 @skill(
@@ -386,7 +393,8 @@ def draw_diagram(ctx, title, svg, caption=""):
     match = re.search(r"<svg\b.*</svg>", svg, flags=re.DOTALL | re.IGNORECASE)
     if not match:
         return "그림은 <svg ...>로 시작해 </svg>로 끝나야 합니다. 고쳐서 다시 내세요."
-    picture = match.group(0)
+    # 그림 사이에 끼어 들어온, 다른 곳으로 데려가거나 밖에서 무언가를 불러오는 표식은 뺀다(스크립트는 화면 틀이 이미 막는다).
+    picture = re.sub(r"<\s*(meta|base|link)\b[^>]*>", "", match.group(0), flags=re.IGNORECASE)
     body = f"<figure>{picture}<figcaption>{html.escape(caption)}</figcaption></figure>"
     meta = works.save(
         ctx.config.data_path,
@@ -405,7 +413,8 @@ def draw_diagram(ctx, title, svg, caption=""):
 @skill(
     "make_webpage",
     "브라우저에서 바로 쓰는 웹페이지나 간단한 웹 앱(계산기, 타이머, 게임, 소개 페이지 등)을 만들어 띄운다. "
-    "HTML 파일 하나에 CSS와 자바스크립트를 모두 넣고, 인터넷에서 다른 파일을 불러오지 않게 만든다.",
+    "HTML 파일 하나에 CSS와 자바스크립트를 모두 넣고, 인터넷에서 다른 파일을 불러오지 않게 만든다. "
+    "휴대폰으로 열면 저장 기능(localStorage)이 막혀 있으니, 저장은 try/catch로 감싸 저장이 안 돼도 멈추지 않게 만든다.",
     {
         "title": TITLE,
         "html": {"type": "string", "description": "<!DOCTYPE html>로 시작하는 완전한 HTML 문서"},

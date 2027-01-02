@@ -1,0 +1,261 @@
+"""전체 점검에서 찾은 문제들을 고친 부분의 검사. 실제 창·프로그램·네트워크·클립보드는 쓰지 않는다."""
+
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+import pytest
+
+from assistant import remote as remote_module
+from assistant import works
+from assistant.config import Config
+from assistant.context import Context, Timers
+from assistant.memory import Memory
+from assistant.skills import REGISTRY, run_skill
+
+files = sys.modules["jarvis_skill_files"]
+pc = sys.modules["jarvis_skill_pc"]
+cal = sys.modules["jarvis_skill_calendar_mail"]
+home = sys.modules["jarvis_skill_home"]
+maker = sys.modules["jarvis_skill_maker"]
+
+
+@pytest.fixture
+def ctx(tmp_path):
+    config = Config(data_dir=str(tmp_path / "data"))
+    return Context(config, Memory(config.data_path))
+
+
+def run(ctx, name, /, **args):
+    result, error = run_skill(name, args, ctx)
+    assert not error, result
+    return result
+
+
+# ---- AI가 쓴 코드는 묻지 않고 실행되지 않는다 -----------------------------------
+
+
+def test_showing_a_saved_program_opens_its_folder_and_never_runs_it(ctx, monkeypatch):
+    opened = []
+    monkeypatch.setattr(works, "open_path", opened.append)
+    run(ctx, "make_program", title="계산기", code="print(1 + 1)", summary="더하기")
+    reply = run(ctx, "open_work", title="계산기")
+    assert [p.name for p in opened] == ["계산기"] and opened[0].is_dir()        # main.py가 아니라 폴더
+    assert "실행하지는 않았습니다" in reply and "run_program" in reply
+
+
+def test_opening_a_runnable_file_asks_first(ctx, tmp_path, monkeypatch):
+    opened, asked = [], []
+    monkeypatch.setattr(works, "open_path", opened.append)
+    script, note = tmp_path / "go.py", tmp_path / "메모.txt"
+    script.write_text("print(1)", encoding="utf-8")
+    note.write_text("안녕", encoding="utf-8")
+    ctx.confirm = lambda question: asked.append(question) or False
+    assert run(ctx, "open_file", path=str(script)) == "실행하지 않았습니다." and opened == []
+    assert "go.py" in asked[0]
+    run(ctx, "open_file", path=str(note))
+    assert opened == [note.resolve()] and len(asked) == 1                       # 글 파일은 묻지 않는다
+    ctx.confirm = lambda question: True
+    run(ctx, "open_file", path=str(script))
+    assert opened[-1] == script.resolve()
+
+
+def test_open_app_asks_before_starting_a_script_path(ctx, monkeypatch):
+    started, asked = [], []
+    monkeypatch.setattr(pc, "_need_windows", lambda: None)
+    monkeypatch.setattr(pc, "find_shortcut", lambda name, folders: None)
+    monkeypatch.setattr(pc, "start_menu_folders", lambda: [])
+    monkeypatch.setattr(pc.os, "startfile", started.append, raising=False)
+    ctx.confirm = lambda question: asked.append(question) or False
+    assert run(ctx, "open_app", name=r"C:\data\works\계산기\main.py") == "실행하지 않았습니다."
+    assert run(ctx, "open_app", name="helper.bat") == "실행하지 않았습니다."
+    assert started == [] and len(asked) == 2
+    run(ctx, "open_app", name="chrome")
+    assert started == ["chrome"] and len(asked) == 2                            # 프로그램 이름은 묻지 않는다
+
+
+# ---- 파일 ---------------------------------------------------------------------
+
+
+def test_trash_refuses_where_there_is_no_recycle_bin(ctx, tmp_path, monkeypatch):
+    sent = []
+    target = tmp_path / "a.txt"
+    target.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(files, "IS_WINDOWS", True)
+    monkeypatch.setattr(files, "send_to_recycle_bin", sent.append)
+    monkeypatch.setattr(files, "is_protected", lambda path: False)
+    ctx.confirm = lambda question: True
+    monkeypatch.setattr(files, "has_recycle_bin", lambda path: False)
+    reply = run(ctx, "trash_files", paths=[str(target)])
+    assert sent == [] and "지우지 않았습니다" in reply and target.exists()
+    monkeypatch.setattr(files, "has_recycle_bin", lambda path: True)
+    run(ctx, "trash_files", paths=[str(target)])
+    assert sent == [[target.resolve()]]
+
+
+def test_confirm_questions_name_the_files():
+    ask = REGISTRY["trash_files"].confirm
+    assert ask({"paths": [r"C:\자료\보고서.docx"]}) == "'보고서.docx' 휴지통으로 보낼까요?"
+    assert ask({"paths": ["a.txt", "b.txt"]}) == "'a.txt'과 'b.txt' 휴지통으로 보낼까요?"
+    assert ask({"paths": ["a.txt", "b.txt", "c.txt"]}) == "'a.txt' 등 3개 휴지통으로 보낼까요?"
+    assert "'사진.jpg'" in REGISTRY["move_files"].confirm({"moves": [{"source": "다운로드/사진.jpg", "target": "사진/사진.jpg"}]})
+    assert REGISTRY["move_files"].confirm({}) and REGISTRY["trash_files"].confirm({})      # 빈 입력에도 죽지 않는다
+
+
+def test_spoken_folder_names_find_the_korean_onedrive_folders(tmp_path, monkeypatch):
+    user = tmp_path / "user"
+    (user / "OneDrive" / "바탕 화면").mkdir(parents=True)
+    (user / "OneDrive" / "문서").mkdir()
+    (user / "Downloads").mkdir()
+    monkeypatch.setattr(files, "home", lambda: user)
+    assert files.resolve("바탕화면") == (user / "OneDrive" / "바탕 화면").resolve()
+    assert files.resolve("문서/보고서.docx") == (user / "OneDrive" / "문서" / "보고서.docx").resolve()
+    assert files.resolve("다운로드") == (user / "Downloads").resolve()
+
+
+def test_failed_moves_give_a_reason_a_person_can_follow():
+    assert files.why(PermissionError("옮기면 안 되는 폴더")) == "옮기면 안 되는 폴더"
+    assert "쓰는 중" in files.why(PermissionError(13, "denied")) and files.why(FileNotFoundError()) == "파일이 없음"
+
+
+# ---- 작업물 -------------------------------------------------------------------
+
+
+def test_same_title_of_another_kind_keeps_both_works(ctx):
+    data = ctx.config.data_path
+    report = works.save(data, "의자", "report", {"index.html": "보고서"}, "index.html")
+    page = works.save(data, "의자", "webpage", {"index.html": "웹페이지"}, "index.html")
+    again = works.save(data, "의자", "report", {"index.html": "고친 보고서"}, "index.html")
+    assert report["slug"] == again["slug"] == "의자" and page["slug"] == "의자-2"
+    assert (works.works_dir(data) / "의자" / "index.html").read_text(encoding="utf-8") == "고친 보고서"
+    assert (works.works_dir(data) / "의자-2" / "index.html").read_text(encoding="utf-8") == "웹페이지"
+    assert {m["kind"] for m in works.all_works(data)} == {"report", "webpage"}
+    assert works.find(data, "의자", "webpage")["slug"] == "의자-2" and works.find(data, "의자")["kind"] == "report"  # 최근 것
+
+
+def test_phone_card_for_slides_offers_the_preview_and_the_file(ctx):
+    data = ctx.config.data_path
+    meta = works.save(data, "발표", "slides", {"slides.pptx": b"PK", "index.html": "<p>미리 보기</p>"}, "slides.pptx")
+    bare = works.save(data, "틀 채운 발표", "slides", {"slides.pptx": b"PK"}, "slides.pptx")
+    describe = remote_module.Remote.describe_work
+    gate = NS(data_dir=data)
+    card = describe(gate, meta)
+    assert card["url"].endswith("/index.html") and [f["name"] for f in card["files"]] == ["파워포인트 파일"]
+    assert describe(gate, bare)["url"].endswith("/slides.pptx") and len(describe(gate, bare)["files"]) == 1
+
+
+def test_diagram_drops_tags_that_lead_away_from_the_page(ctx, monkeypatch):
+    monkeypatch.setattr(works, "open_path", lambda path: None)
+    svg = '<svg viewBox="0 0 1 1"><circle r="1"/></svg><meta http-equiv="refresh" content="0;url=https://x.example"><svg><rect/></svg>'
+    run(ctx, "draw_diagram", title="그림", svg=svg)
+    page = (works.works_dir(ctx.config.data_path) / "그림" / "index.html").read_text(encoding="utf-8")
+    assert "x.example" not in page and "<circle" in page and "<rect" in page
+
+
+# ---- 달력과 메일 ----------------------------------------------------------------
+
+
+def test_quoted_time_zone_does_not_lose_the_calendar():
+    feed = "\r\n".join([
+        "BEGIN:VCALENDAR",
+        "BEGIN:VEVENT", "SUMMARY:회의", 'DTSTART;TZID="Korea Standard Time":20270105T150000', "END:VEVENT",
+        "BEGIN:VEVENT", "SUMMARY:점심", 'DTSTART;TZID="(UTC+09:00) Seoul":20270106T120000', "END:VEVENT",
+        "BEGIN:VEVENT", "SUMMARY:보통", "DTSTART:20270107T090000Z", "END:VEVENT",
+        "END:VCALENDAR",
+    ])
+    events = cal.parse_events(feed)
+    assert [e["title"] for e in events] == ["회의", "점심", "보통"]
+    assert (events[0]["start"].hour, events[1]["start"].hour) == (15, 12)
+    assert cal._split_line('DTSTART;TZID="(UTC+09:00) Seoul":20270106T120000') == ('DTSTART;TZID="(UTC+09:00) Seoul"', "20270106T120000")
+    assert cal._split_line("NO COLON HERE") is None
+
+
+def test_long_mail_body_goes_to_the_clipboard_instead_of_being_lost():
+    shown, copied = [], []
+    full, short = "https://mail.example/?" + "가" * 400 * 9, "https://mail.example/?su=x"
+    assert cal.open_compose(full, short, "긴 본문", show=shown.append, copy=lambda text: copied.append(text) or True) == "copied"
+    assert shown == [short] and copied == ["긴 본문"]
+    assert cal.open_compose("https://mail.example/?b=1", short, "짧은 본문", show=shown.append, copy=copied.append) == "opened"
+    assert copied == ["긴 본문"]
+    assert cal.open_compose("https://mail.example/?b=1", short, "본문", show=lambda url: False, copy=lambda text: True) == "failed"
+    assert cal.open_compose(full, short, "본문", show=lambda url: True, copy=lambda text: False) == "bare"
+
+
+def test_draft_mail_tells_about_the_copied_body(ctx, monkeypatch):
+    opened, copied = [], []
+    monkeypatch.setattr(cal.webbrowser, "open", opened.append)
+    monkeypatch.setattr(cal, "copy_text", lambda text: copied.append(text) or True)
+    monkeypatch.setenv("LUON_MAIL_ADDRESS", "me@gmail.com")
+    body = "안녕하세요. " * 80
+    reply = run(ctx, "draft_mail", subject="인사", body=body)
+    assert "Ctrl+V" in reply and copied == [body] and len(opened[0]) < cal.URL_LIMIT and "body=" not in opened[0]
+
+
+def test_mail_with_unknown_server_says_what_is_missing(monkeypatch):
+    monkeypatch.setenv("LUON_MAIL_ADDRESS", "me@school.example")
+    monkeypatch.setenv("LUON_MAIL_PASSWORD", "app-password")
+    monkeypatch.delenv("LUON_MAIL_HOST", raising=False)
+    assert cal.mail_account() is None and "LUON_MAIL_HOST" in cal.mail_trouble() and "school.example" not in cal.mail_trouble()
+    monkeypatch.delenv("LUON_MAIL_PASSWORD")
+    assert cal.mail_trouble() == cal.MAIL_HELP
+
+
+# ---- 타이머 --------------------------------------------------------------------
+
+
+def test_timer_rings_by_the_wall_clock_even_after_the_pc_slept():
+    now = [1000.0]
+    timers = Timers(clock=lambda: now[0])
+    timers.TICK = .02
+    first = timers.add(3600, "빨래")
+    timers.add(7200, "약")
+    assert [(label, round(left)) for _, label, left in timers.list()] == [("빨래", 3600), ("약", 7200)]
+    now[0] += 5400                                      # 잠들었다 깨어나 시계만 한 시간 반 지나 있다
+    assert timers.announcements.get(timeout=2) == "빨래 시간이 됐습니다."
+    assert [label for _, label, _ in timers.list()] == ["약"] and timers.cancel(first) is False
+    assert timers.cancel(2) is True and timers.list() == []
+    now[0] += 7200
+    assert timers.announcements.empty()
+
+
+def test_real_short_timer_still_fires():
+    timers = Timers()
+    timers.add(.05, "차")
+    assert timers.announcements.get(timeout=2) == "차 시간이 됐습니다."
+    timers.add(.05, "또")                               # 지켜보던 일이 쉬었다가 다시 시작된다
+    assert timers.announcements.get(timeout=2) == "또 시간이 됐습니다."
+
+
+# ---- 컴퓨터 끄기와 집 안 문 -------------------------------------------------------
+
+
+def test_power_off_codes_become_plain_sentences(ctx, monkeypatch):
+    code = [1116]
+    monkeypatch.setattr(pc, "_need_windows", lambda: None)
+    monkeypatch.setattr(pc.subprocess, "run", lambda *a, **k: NS(returncode=code[0]))
+    assert run(ctx, "cancel_power_off") == "예약된 끄기가 없습니다."
+    code[0] = 0
+    assert run(ctx, "cancel_power_off") == "취소했습니다."
+    ctx.confirm = lambda question: True
+    code[0] = 1190
+    assert "이미" in pc.power_off(ctx, "shutdown")
+    code[0] = 0
+    assert "30초" in pc.power_off(ctx, "shutdown")
+
+
+def test_opening_a_garage_door_asks_first(tmp_path, monkeypatch):
+    test_home = pytest.importorskip("test_home")
+    monkeypatch.setenv("SMARTTHINGS_TOKEN", "test-token")
+    ctx = Context(Config(data_dir=str(tmp_path)), Memory(tmp_path))
+    fake = test_home.FakeTransport([test_home.device("d1", "차고", "doorControl"), test_home.device("d2", "블라인드", "windowShade")])
+    ctx.smartthings_transport = fake
+    asked = []
+    ctx.confirm = lambda question: asked.append(question) or False
+    assert run(ctx, "control_device", device="차고", action="open") == "열지 않았습니다." and fake.commands == []
+    run(ctx, "control_device", device="차고", action="close")
+    run(ctx, "control_device", device="블라인드", action="open")
+    assert len(asked) == 1 and "차고" in asked[0] and [d for d, _ in fake.commands] == ["d1", "d2"]
+    ctx.confirm = lambda question: True
+    run(ctx, "control_device", device="차고", action="open")
+    assert fake.commands[-1][0] == "d1" and "open" in json.dumps(fake.commands[-1][1])

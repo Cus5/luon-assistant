@@ -22,6 +22,11 @@ def works_dir(data_dir: Path) -> Path:
     return Path(data_dir) / "works"
 
 
+# 열면 곧바로 실행되는 파일들. AI가 쓴 코드가 확인 없이 돌지 않도록, 이런 파일을 여는 길은 먼저 사용자에게 묻는다.
+RUNNABLE = {".py", ".pyw", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta",
+            ".reg", ".jar", ".exe", ".com", ".scr", ".msi", ".lnk", ".url"}
+
+
 def slugify(title: str) -> str:
     """제목을 폴더 이름으로 쓸 수 있게 바꾼다. 한글은 그대로 둔다."""
     slug = re.sub(r"[^\w]+", "-", title.strip(), flags=re.UNICODE).strip("-_")[:40].strip("-_")
@@ -33,11 +38,16 @@ def slugify(title: str) -> str:
 def save(data_dir: Path, title: str, kind: str, files: dict, main: str, note: str = "") -> dict:
     """작업물을 저장하고 그 정보를 돌려준다. files는 {파일 이름: 글 또는 바이트}."""
     title = title.strip() or "이름 없는 작업물"
-    slug = slugify(title)
-    folder = works_dir(data_dir) / slug
+    base, number = slugify(title), 2
+    slug = base
+    while True:  # 같은 이름의 다른 종류(보고서 '의자'와 3D '의자')가 서로를 덮어쓰지 않게 자리를 따로 잡는다
+        folder = works_dir(data_dir) / slug
+        old = read_meta(folder) or {}
+        if not old or old.get("kind") == kind:
+            break
+        slug, number = f"{base}-{number}", number + 1
     folder.mkdir(parents=True, exist_ok=True)
     now = datetime.now().isoformat()
-    old = read_meta(folder) or {}
     for name, content in files.items():
         if isinstance(content, str):
             (folder / name).write_text(content, encoding="utf-8", newline="\n")
@@ -80,7 +90,7 @@ def find(data_dir: Path, title: str, kind: str | None = None) -> dict | None:
     wanted = slugify(title)
     flat = re.sub(r"\s+", "", title).lower()
     for meta in works:
-        if meta["slug"] == wanted:
+        if meta["slug"] == wanted or slugify(meta["title"]) == wanted:
             return meta
     for meta in works:
         if flat and flat in re.sub(r"\s+", "", meta["title"]).lower():
@@ -105,10 +115,14 @@ def present(ctx, meta: dict) -> str:
     ctx.produced.append(meta["slug"])
     if ctx.origin != "local":
         return "사용자는 지금 휴대폰으로 접속해 있어서, 휴대폰 화면에 열어 볼 수 있는 버튼을 띄웠습니다."
+    folder = folder_of(ctx.config.data_path, meta)
+    runs = meta.get("kind") == "program" or Path(meta["main"]).suffix.lower() in RUNNABLE
     try:
-        open_path(folder_of(ctx.config.data_path, meta) / meta["main"])
+        open_path(folder if runs else folder / meta["main"])
     except Exception as exc:
         return f"저장은 했지만 화면에 띄우지 못했습니다({type(exc).__name__})."
+    if runs:  # 실행은 사용자에게 묻는 run_program으로만 한다
+        return "코드가 든 폴더를 열었습니다. 실행하지는 않았습니다. 실행하려면 run_program을 씁니다."
     return "컴퓨터 화면에 띄웠습니다."
 
 

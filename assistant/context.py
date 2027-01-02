@@ -14,42 +14,55 @@ from .memory import Memory
 
 
 class Timers:
-    """타이머를 맞춰 두면, 시간이 됐을 때 알릴 말을 announcements 큐에 넣는다."""
+    """타이머를 맞춰 두면, 시간이 됐을 때 알릴 말을 announcements 큐에 넣는다.
 
-    def __init__(self):
+    남은 시간을 세지 않고 '울릴 시각'을 벽시계와 견준다. 그래서 컴퓨터가 잠들었다 깨어나도
+    제시각에(이미 지났으면 깨어난 직후에) 울린다."""
+
+    TICK = 1.0  # 시계를 다시 보는 간격(초). 타이머가 하나도 없으면 지켜보는 일 자체를 쉰다.
+
+    def __init__(self, clock: Callable[[], float] = time.time):
         self.announcements: queue.Queue = queue.Queue()
-        self._timers: dict[int, tuple[threading.Timer, str, float]] = {}
+        self._timers: dict[int, tuple[str, float]] = {}
         self._ids = itertools.count(1)
-        self._lock = threading.Lock()
+        self._changed = threading.Condition()
+        self._watcher: threading.Thread | None = None
+        self._clock = clock
 
     def add(self, seconds: float, label: str) -> int:
         timer_id = next(self._ids)
-        timer = threading.Timer(seconds, self._fire, args=(timer_id,))
-        timer.daemon = True
-        with self._lock:
-            self._timers[timer_id] = (timer, label, time.time() + seconds)
-        timer.start()
+        with self._changed:
+            self._timers[timer_id] = (label, self._clock() + max(0.0, float(seconds)))
+            if self._watcher is None:
+                self._watcher = threading.Thread(target=self._watch, name="luon-timers", daemon=True)
+                self._watcher.start()
+            self._changed.notify()
         return timer_id
 
-    def _fire(self, timer_id: int) -> None:
-        with self._lock:
-            entry = self._timers.pop(timer_id, None)
-        if entry:
-            self.announcements.put(f"{entry[1]} 시간이 됐습니다.")
+    def _watch(self) -> None:
+        while True:
+            with self._changed:
+                if not self._timers:
+                    self._watcher = None
+                    return
+                now = self._clock()
+                due = sorted((at, i) for i, (_, at) in self._timers.items() if at <= now)
+                labels = [self._timers.pop(i)[0] for _, i in due]
+                if not labels:
+                    soonest = min(at for _, at in self._timers.values())
+                    self._changed.wait(min(self.TICK, max(0.01, soonest - now)))
+            for label in labels:
+                self.announcements.put(f"{label} 시간이 됐습니다.")
 
     def list(self) -> list[tuple[int, str, float]]:
         """(번호, 이름, 남은 초) 목록."""
-        now = time.time()
-        with self._lock:
-            return [(i, label, max(0.0, due - now)) for i, (_, label, due) in self._timers.items()]
+        now = self._clock()
+        with self._changed:
+            return [(i, label, max(0.0, due - now)) for i, (label, due) in self._timers.items()]
 
     def cancel(self, timer_id: int) -> bool:
-        with self._lock:
-            entry = self._timers.pop(timer_id, None)
-        if entry:
-            entry[0].cancel()
-            return True
-        return False
+        with self._changed:
+            return self._timers.pop(timer_id, None) is not None
 
 
 @dataclass

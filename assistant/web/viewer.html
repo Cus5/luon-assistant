@@ -813,7 +813,7 @@ window.luonCommand = (c) => {
   remember("luonCommand:" + PAGE, String(c.id));
   if (!stale) obey(c);
 };
-setInterval(() => {
+if (location.protocol === "file:") setInterval(() => {  // 휴대폰으로 연 화면은 말로 돌릴 수 없으니 묻지 않는다
   const script = document.createElement("script");
   script.src = "command.js?" + Date.now();
   script.onload = script.onerror = () => script.remove();
