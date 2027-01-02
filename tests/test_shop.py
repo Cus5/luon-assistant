@@ -143,6 +143,85 @@ def test_shop_that_refuses_reading_is_shown_from_search_results_and_marked(monke
     assert "1번 가짜 마우스 쿠팡 / 37,830원 (검색에 나온 값) / 쿠팡" in text and "읽기를 막아" in text
 
 
+def naver_answer(*rows):
+    """네이버 쇼핑 검색의 답을 흉내 낸다. (이름, 값, 쇼핑몰, 그 밖의 칸)"""
+    items = []
+    for n, (title, price, mall, more) in enumerate(rows):
+        items.append({"title": title, "link": f"https://shop.example/n/{n}", "image": f"https://shop.example/img/{price}.png",
+                      "lprice": str(price), "hprice": "", "mallName": mall, "productId": str(n), "productType": "2",
+                      "brand": "가짜상표", "maker": "가짜상표", "category1": "디지털/가전", "category2": "주변기기", "category3": "마우스", **more})
+    return json.dumps({"total": len(items), "items": items}, ensure_ascii=False).encode("utf-8")
+
+
+def test_naver_shopping_search_fills_the_table_with_photos_from_several_shops(monkeypatch):
+    monkeypatch.setenv("NAVER_CLIENT_ID", "fake-id")
+    monkeypatch.setenv("NAVER_CLIENT_SECRET", "fake-secret")
+    asked = []
+
+    def ask(query, keys):
+        asked.append((query, keys))
+        return naver_answer(
+            ("가짜 <b>마우스</b> 가 &amp; 나", 30000, "11번가", {}),
+            ("가짜 마우스 같은 가게 둘째", 20000, "11번가", {}),
+            ("가짜 마우스 나", 50000, "G마켓", {"maker": "다른공장", "category4": "무선마우스"}),
+            ("가짜 마우스 가격비교", 25000, "네이버", {"productType": "1", "hprice": "90000"}),
+            ("가짜 마우스 중고", 1000, "옥션", {"productType": "4"}),
+            ("가짜 마우스 값 없음", "", "SSG", {}),
+            ("가짜 마우스 이상한 주소", 9000, "SSG", {"link": "javascript:alert(1)"}),
+            ("가짜 마우스 비싼 것", 400000, "롯데온", {}),
+        )
+    fetch = web({"https://www.coupang.example/1": page("가짜 마우스 쿠팡 쪽", 45000)})
+    result = shop.gather("마우스", [{"url": "https://www.coupang.example/1"}], ["연결"], search="무선 마우스", max_price=100000, ask=ask, fetch=fetch)
+
+    assert asked == [("무선 마우스", ("fake-id", "fake-secret"))] and result.naver == "ok"
+    assert [(item.name, item.price, item.mall, item.source) for item in result.items] == [
+        ("가짜 마우스 같은 가게 둘째", 20000, "11번가", "naver"), ("가짜 마우스 가격비교", 25000, "네이버 가격비교", "naver"),
+        ("가짜 마우스 가 & 나", 30000, "11번가", "naver"), ("가짜 마우스 쿠팡 쪽", 45000, "coupang.example", "page"),
+        ("가짜 마우스 나", 50000, "G마켓", "naver")]
+    compare, pick = result.items[1], result.items[4]
+    assert compare.high == 90000 and all(item.photo is not None and item.sure and not item.note for item in result.items)
+    assert (pick.brand, pick.cell("제조사"), pick.cell("분류")) == ("가짜상표", "다른공장", "무선마우스")
+    assert result.best is result.items[0] and result.all_rows == ["파는 곳", "브랜드", "제조사", "분류"]
+    assert "1번 가짜 마우스 같은 가게 둘째 / 20,000원 / 11번가" in shop.report(result, True)
+
+    picked, state = shop.search_naver("무선 마우스", count=2, ask=ask, fetch=fetch)       # 자리가 모자라면 쇼핑몰마다 하나씩 먼저
+    assert state == "ok" and [item.mall for item in picked] == ["11번가", "G마켓"]
+
+
+def test_naver_search_without_a_working_key_says_so_and_never_raises(monkeypatch):
+    import urllib.error
+    fetch = web({"https://a.example/1": page("가짜 의자", 50000)})
+
+    def refuse(code):
+        def ask(query, keys):
+            raise urllib.error.HTTPError("https://openapi.example", code, "no", {}, None)
+        return ask
+
+    monkeypatch.delenv("NAVER_CLIENT_ID", raising=False)
+    monkeypatch.setenv("NAVER_CLIENT_SECRET", "fake-secret")                      # 하나만 있으면 없는 것
+    result = shop.gather("의자", None, search="의자", ask=lambda *a: 1 / 0, fetch=fetch)
+    assert result.naver == "nokey" and result.items == [] and "web_search" in shop.report(result, True)
+
+    monkeypatch.setenv("NAVER_CLIENT_ID", "fake-id")
+    for ask, state in [(refuse(401), "denied"), (refuse(429), "limit"), (refuse(500), "failed"), (lambda *a: b"<html>", "failed"),
+                       (lambda *a: b'{"items": "x"}', "empty"), (lambda *a: naver_answer(("가짜", 1000, "옥션", {"productType": "7"})), "empty")]:
+        result = shop.gather("의자", [{"url": "https://a.example/1"}], search="의자", ask=ask, fetch=fetch)
+        text = shop.report(result, True)
+        assert result.naver == state and [item.name for item in result.items] == ["가짜 의자"]      # 직접 찾은 것은 그대로 보인다
+        assert shop.NAVER_TROUBLE[state] in text and "fake-secret" not in text and "fake-id" not in text
+    assert shop.gather("의자", [{"url": "https://a.example/1"}], fetch=fetch).naver == ""           # 검색어가 없으면 부르지 않는다
+
+
+def test_key_stays_on_the_fixed_address_and_the_skill_explains_both_ways(monkeypatch):
+    assert shop.NAVER.startswith("https://openapi.naver.com/") and shop._Stay().redirect_request(None, None, 302, "", {}, "https://x.example") is None
+    with_key, without = shopping.describe(True), shopping.describe(False)
+    assert "search에 쇼핑 검색어" in with_key and "search에 쇼핑 검색어" not in without
+    assert all(shop.GUIDE in text and "web_search" in text and "쿠팡" in text for text in (with_key, without))
+    monkeypatch.setattr(shop, "BOARD", shop.Board())
+    text, error = run_skill("show_products", {"title": "의자"}, ctx=None)
+    assert not error and "search" in text
+
+
 def test_junk_pages_never_raise():
     for text in ["", "<html>", "<script type='application/ld+json'>{broken</script>",
                  '<script type="application/ld+json">' + "[" * 5000 + "</script>",
@@ -223,7 +302,7 @@ def test_skill_shows_the_table_only_when_a_window_is_attached(monkeypatch):
     fetch = web({"https://a.example/1": page("가짜 책상", 50000), "https://b.example/2": page("가짜 책상 둘", 70000)})
     board = shop.Board()
     monkeypatch.setattr(shop, "BOARD", board)
-    monkeypatch.setattr(shop, "gather", lambda *args, gather=shop.gather: gather(*args, fetch=fetch))
+    monkeypatch.setattr(shop, "gather", lambda *args, gather=shop.gather, **more: gather(*args, fetch=fetch, **more))
     args = {"title": "책상", "items": [{"url": "https://a.example/1"}, {"url": "https://b.example/2"}]}
 
     text, error = run_skill("show_products", args, ctx=None)

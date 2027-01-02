@@ -226,7 +226,8 @@ class ShopCanvas(tk.Canvas):
 
     @property
     def stamp(self):
-        note = f"{self.result.at:%H:%M}에 쇼핑몰 페이지에서 읽은 값이에요. 쇼핑몰에서 달라질 수 있어요."
+        where = "네이버 쇼핑에서 받은" if self.result.naver == "ok" else "쇼핑몰 페이지에서 읽은"
+        note = f"{self.result.at:%H:%M}에 {where} 값이에요. 쇼핑몰에서 달라질 수 있어요."
         if self.result.indirect:
             note += f"   직접 읽지 못한 곳(검색에 나온 값): {', '.join(self.result.indirect)}"
         return note + (f"   읽지 못한 곳: {', '.join(self.result.failed)}" if self.result.failed else "")
@@ -326,7 +327,7 @@ class ShopCanvas(tk.Canvas):
             good.append(f"후기 평점이 {item.review}예요.")
         if item.source == "page" and item.unsure and len(watch) < 2:
             watch.append("페이지 안에서 값이 서로 달라요. 쇼핑몰에서 확인해 주세요.")
-        if item.source == "page" and item.cell("배송비") == shop.UNKNOWN and len(watch) < 2:
+        if item.source != "search" and item.cell("배송비") == shop.UNKNOWN and len(watch) < 2:
             watch.append("배송비는 확인하지 못했어요.")
         return [("좋은 점", text) for text in good] + [("살필 점", text) for text in watch[:2]]
 

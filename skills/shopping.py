@@ -4,18 +4,30 @@ from assistant import shop
 from assistant.skills import skill
 
 
+def describe(ready: bool) -> str:
+    """show_products의 설명. 네이버 쇼핑 키가 있을 때와 없을 때 AI가 할 일이 다르다. 실행 중에는 바뀌지 않는다."""
+    start = "사용자가 어떤 물건을 찾아 달라, 추천해 달라, 비교해 달라고 하면 쓴다. "
+    pages = ("web_search로 그 물건에 알맞은 쇼핑몰들의 상품 페이지(상품 하나만 있는 쪽) 주소를 {count}, 되도록 서로 다른 쇼핑몰에서 찾아 "
+             "items에 넣는다. " + shop.GUIDE + " 쿠팡, 11번가, G마켓, 오늘의집, 올리브영처럼 읽기를 막는 쇼핑몰이 있으니, "
+             "항목마다 검색 결과에 나온 name과 price도 함께 넣는다. ")
+    end = "그러면 사진과 비교표를 화면에 띄운다. 검색 화면만 띄우는 search_in_browser 대신 이것을 쓴다. 결제는 하지 않는다."
+    if not ready:
+        return start + "먼저 " + pages.format(count="네 개에서 여섯 개") + end
+    return (start + "search에 쇼핑 검색어를 넣으면 네이버 쇼핑에서 여러 쇼핑몰의 상품과 사진, 값을 바로 가져온다. 이것이 기본이다. "
+            "쿠팡과 그 물건 전문 쇼핑몰의 것은 네이버 쇼핑에 없을 수 있으니, 함께 보여 주려면 "
+            + pages.format(count="한두 개") + end)
+
+
 @skill(
     "show_products",
-    "사용자가 어떤 물건을 찾아 달라, 추천해 달라, 비교해 달라고 하면 쓴다. 먼저 web_search로 그 물건에 알맞은 쇼핑몰들의 "
-    "상품 페이지(상품 하나만 있는 쪽) 주소를 네 개에서 여섯 개, 되도록 서로 다른 쇼핑몰에서 찾는다. " + shop.GUIDE + " "
-    "그 주소들을 넘기면 각 페이지에서 이름, 값, 사진을 읽어 사진과 비교표를 화면에 띄운다. "
-    "쿠팡, 11번가, G마켓, 오늘의집, 올리브영처럼 읽기를 막는 쇼핑몰이 있으니, 항목마다 검색 결과에 나온 name과 price도 함께 넣는다. "
-    "검색 화면만 띄우는 search_in_browser 대신 이것을 쓴다. 결제는 하지 않는다.",
+    describe(shop.naver_keys() is not None),
     {
         "title": {"type": "string", "description": "찾는 물건을 짧게. 예: 슈퍼싱글 침대"},
+        "search": {"type": "string", "description": "네이버 쇼핑에서 찾을 검색어. 짧고 또렷하게. 예: 슈퍼싱글 침대 프레임"},
+        "max_price": {"type": "integer", "description": "사용자가 값 한도를 말했을 때만. 이 값(원) 아래의 것만 search로 찾는다."},
         "items": {
             "type": "array",
-            "description": "비교할 상품들. 서로 다른 상품 페이지 주소로 넷에서 여섯 개",
+            "description": "직접 찾은 상품 페이지들. 서로 다른 상품 페이지 주소로 여섯 개까지",
             "items": {
                 "type": "object",
                 "properties": {
@@ -46,10 +58,12 @@ from assistant.skills import skill
         },
         "summary": {"type": "string", "description": "고르는 데 도움이 될 한두 문장. 화면 왼쪽에 보인다."},
     },
-    ["title", "items"],
+    ["title"],
 )
-def show_products(ctx, title, items, rows=None, summary=""):
-    result = shop.gather(title, items, rows, summary)
+def show_products(ctx, title, items=None, rows=None, summary="", search="", max_price=None):
+    if not (search or items):
+        return "search에 검색어를 넣거나 items에 상품 페이지 주소를 넣어 다시 부르세요."
+    result = shop.gather(title, items, rows, summary, search=search, max_price=max_price)
     shown = bool(result.items) and shop.BOARD.attached and getattr(ctx, "origin", "local") == "local"
     if shown:
         shop.BOARD.post("show", result)

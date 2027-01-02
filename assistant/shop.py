@@ -10,6 +10,7 @@ import html
 import io
 import ipaddress
 import json
+import os
 import re
 import socket
 import threading
@@ -42,6 +43,8 @@ GUIDE = ("가구와 인테리어는 오늘의집, 한샘몰, 이케아, 코스�
          "만든 회사의 공식몰. 옷과 신발과 가방은 무신사, 29CM, W컨셉. 화장품은 올리브영. 먹을거리와 생활용품은 컬리, 이마트몰. "
          "책은 예스24, 알라딘, 교보문고. 어떤 물건이든 쿠팡은 한 곳 넣고, 11번가나 G마켓 같은 오픈마켓도 함께 본다.")
 KINDS = ("Product", "Book", "IndividualProduct")
+NAVER = "https://openapi.naver.com/v1/search/shop.json"   # 네이버 쇼핑 검색. .env의 NAVER_CLIENT_ID, NAVER_CLIENT_SECRET이 있어야 쓴다.
+NAVER_ROWS = ("제조사", "분류")
 WON = re.compile(r"(?<![\d,.])(\d{1,3}(?:,\d{3})+|\d{4,9})\s*원")
 
 
@@ -60,7 +63,8 @@ class Item:
     shipping: str = ""
     photo_url: str = ""
     photo: object = None             # PIL 이미지. 화면에만 쓰고 저장하지 않는다.
-    source: str = "page"             # "page": 상품 페이지를 직접 읽음. "search": 쇼핑몰이 읽기를 막아 검색 결과에 나온 것만 앎
+    source: str = "page"             # "page": 상품 페이지를 직접 읽음. "naver": 네이버 쇼핑 검색에서 받음.
+                                     # "search": 쇼핑몰이 읽기를 막아 AI가 검색 결과에서 본 것만 앎
     specs: dict = field(default_factory=dict)   # AI가 검색 결과를 보고 정리한 칸
     good: list = field(default_factory=list)
     watch: list = field(default_factory=list)
@@ -73,8 +77,8 @@ class Item:
 
     @property
     def sure(self) -> bool:
-        """값을 페이지에서 직접, 어긋남 없이 읽었다."""
-        return self.price is not None and self.source == "page" and not self.unsure
+        """값을 페이지나 네이버 쇼핑에서 직접, 어긋남 없이 받았다."""
+        return self.price is not None and self.source != "search" and not self.unsure
 
     @property
     def note(self) -> str:
@@ -96,6 +100,7 @@ class Result:
     summary: str = ""
     at: datetime = field(default_factory=datetime.now)
     failed: list = field(default_factory=list)   # 읽지 못해 뺀 쇼핑몰 이름
+    naver: str = ""                  # 네이버 쇼핑 검색: ""(안 씀), "ok", "empty", "nokey", "denied", "limit", "failed"
 
     @property
     def indirect(self) -> list:
@@ -426,6 +431,94 @@ def read(url: str, fetch=fetch) -> list:
     return items
 
 
+# ---------------------------------------------------------------- 네이버 쇼핑 검색
+
+def naver_keys() -> tuple[str, str] | None:
+    """.env에 적어 둔 네이버 검색 키. 둘 다 있어야 쓴다. 값은 어디에도 찍지 않는다."""
+    pair = os.environ.get("NAVER_CLIENT_ID", "").strip(), os.environ.get("NAVER_CLIENT_SECRET", "").strip()
+    return pair if all(pair) else None
+
+
+class _Stay(urllib.request.HTTPRedirectHandler):
+    """키를 실은 요청은 다른 주소로 따라가지 않는다."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def ask_naver(query: str, keys: tuple[str, str]) -> bytes:
+    """네이버 쇼핑 검색 한 번. 키는 네이버의 정해진 주소로만 보낸다."""
+    url = NAVER + "?" + urllib.parse.urlencode({"query": query, "display": 40})
+    request = urllib.request.Request(url, headers={"X-Naver-Client-Id": keys[0], "X-Naver-Client-Secret": keys[1], "User-Agent": AGENT})
+    with urllib.request.build_opener(_Stay()).open(request, timeout=TIMEOUT) as response:
+        return response.read(PAGE_LIMIT)
+
+
+def _naver_item(entry) -> Item | None:
+    """검색 결과 한 줄을 상품으로. 중고, 단종, 판매 예정이거나 이름, 값, 주소가 없으면 None."""
+    if not isinstance(entry, dict):
+        return None
+    kind = number(entry.get("productType"))
+    if kind is not None and not 1 <= kind <= 3:
+        return None
+    name = clean(re.sub(r"<[^>]*>", "", html.unescape(str(entry.get("title") or ""))))
+    price, link = amount(entry.get("lprice")), entry.get("link")
+    if len(name) < 2 or not price or not isinstance(link, str) or len(link) > 2000:
+        return None
+    if urllib.parse.urlsplit(link.strip()).scheme not in ("http", "https"):
+        return None
+    high = amount(entry.get("hprice"))
+    mall = clean(entry.get("mallName"), 20)
+    brand, maker = clean(entry.get("brand"), 30), clean(entry.get("maker"), 30)
+    image = entry.get("image")
+    item = Item(url=link.strip(), name=name, price=price, high=high if high and high > price else None,
+                mall="네이버 가격비교" if mall == "네이버" else mall or mall_name(link), brand=brand or maker,
+                photo_url=image.strip() if isinstance(image, str) else "", source="naver")
+    kinds = [text for text in (clean(entry.get(f"category{n}"), 20) for n in (4, 3, 2, 1)) if text]
+    if kinds:
+        item.specs["분류"] = kinds[0]
+    if maker and brand and maker != brand:
+        item.specs["제조사"] = maker
+    return item
+
+
+def search_naver(query, count: int = 6, max_price=None, ask=ask_naver, fetch=fetch) -> tuple[list, str]:
+    """네이버 쇼핑에서 찾아 (상품들, 상태). 쇼핑몰이 겹치지 않게 먼저 고른다. 키가 없거나 실패하면 빈 목록과 까닭."""
+    query, keys = clean(query, 60), naver_keys()
+    if not query:
+        return [], ""
+    if not keys:
+        return [], "nokey"
+    try:
+        found = json.loads(ask(query, keys).decode("utf-8", "replace")).get("items")
+    except urllib.error.HTTPError as error:
+        return [], {401: "denied", 403: "denied", 429: "limit"}.get(error.code, "failed")
+    except Exception:
+        return [], "failed"
+    limit = max_price if isinstance(max_price, (int, float)) and not isinstance(max_price, bool) and max_price > 0 else None
+    items, seen = [], set()
+    for entry in found[:100] if isinstance(found, list) else []:
+        item = _naver_item(entry)
+        if item and item.url not in seen and (limit is None or item.price <= limit):
+            seen.add(item.url)
+            items.append(item)
+    picked, malls = [], set()
+    for item in items:                       # 먼저 쇼핑몰마다 하나씩
+        if item.mall not in malls and len(picked) < count:
+            malls.add(item.mall)
+            picked.append(item)
+    picked += [item for item in items if item not in picked][:max(0, count - len(picked))]
+
+    def photo(item):
+        try:
+            item.photo = load_photo(fetch(item.photo_url, PHOTO_LIMIT, "image/*")[0]) if item.photo_url else None
+        except Exception:
+            item.photo = None
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(photo, picked))
+    return picked, "ok" if picked else "empty"
+
+
 def _notes(entry: dict, item: Item) -> None:
     specs = entry.get("specs")
     if isinstance(specs, dict):
@@ -451,8 +544,8 @@ def _from_search(entry: dict):
                 mall=mall_name(url), source="search")
 
 
-def gather(title, entries, rows=None, summary="", fetch=fetch, now=None) -> Result:
-    """AI가 찾아 준 주소들을 읽어 값이 싼 순서로 정리한다. 사진과 값은 페이지에서 읽은 것만 쓴다."""
+def gather(title, entries=None, rows=None, summary="", fetch=fetch, now=None, search="", max_price=None, ask=ask_naver) -> Result:
+    """네이버 쇼핑에서 찾은 것과 AI가 찾아 준 주소들을 값이 싼 순서로 정리한다. 사진과 값은 받아 온 것만 쓴다."""
     wanted, seen = [], set()
     for entry in entries if isinstance(entries, list) else []:
         entry = {"url": entry} if isinstance(entry, str) else entry
@@ -462,7 +555,8 @@ def gather(title, entries, rows=None, summary="", fetch=fetch, now=None) -> Resu
             wanted.append(entry)
     with ThreadPoolExecutor(max_workers=4) as pool:
         pages = list(pool.map(lambda entry: read(entry["url"].strip(), fetch), wanted))
-    items, failed, known = [], [], set()
+    items, state = search_naver(search, max(2, min(6, MAX_ITEMS - len(wanted))), max_price, ask, fetch) if search else ([], "")
+    failed, known = [], {item.url for item in items}
     for entry, found in zip(wanted, pages):
         if not found:
             shown = _from_search(entry)
@@ -479,8 +573,10 @@ def gather(title, entries, rows=None, summary="", fetch=fetch, now=None) -> Resu
                 items.append(item)
     items.sort(key=lambda item: (item.price is None, item.price or 0))
     rows = [text for text in (clean(r, 12) for r in rows if isinstance(rows, list)) if text] if isinstance(rows, list) else []
+    if state == "ok":
+        rows += NAVER_ROWS
     return Result(title=clean(title, 30) or "물건", items=items[:MAX_ITEMS], rows=list(dict.fromkeys(rows))[:MAX_ROWS],
-                  summary=clean(summary, 150), at=now or datetime.now(), failed=list(dict.fromkeys(failed)))
+                  summary=clean(summary, 150), at=now or datetime.now(), failed=list(dict.fromkeys(failed)), naver=state)
 
 
 def money(item: Item, value: int | None = None) -> tuple[str, str]:
@@ -491,10 +587,22 @@ def money(item: Item, value: int | None = None) -> tuple[str, str]:
     return f"{value:,}", "원" if item.currency.upper() in ("KRW", "WON", "") else " " + item.currency.upper()
 
 
+NAVER_TROUBLE = {
+    "nokey": "네이버 쇼핑 키가 없어 search로는 찾지 못했습니다. web_search로 상품 페이지 주소를 찾아 items에 넣어 다시 부르세요.",
+    "denied": "네이버 쇼핑 키가 맞지 않아 search로는 찾지 못했습니다. 사용자에게 .env의 네이버 키를 확인해 달라고 알리고, "
+              "web_search로 상품 페이지 주소를 찾아 items에 넣어 다시 부르세요.",
+    "limit": "네이버 쇼핑 검색의 오늘 한도를 다 써서 search로는 찾지 못했습니다. web_search로 상품 페이지 주소를 찾아 items에 넣어 다시 부르세요.",
+    "failed": "네이버 쇼핑 검색에 실패했습니다. web_search로 상품 페이지 주소를 찾아 items에 넣어 다시 부르세요.",
+    "empty": "네이버 쇼핑에서 그 검색어로 나온 상품이 없습니다. 검색어를 더 짧게 바꾸거나 값 한도를 풀어 다시 해 보세요.",
+}
+
+
 def report(result: Result, shown: bool) -> str:
     """AI에게 돌려줄 글. 표에 띄운 것과 같은 내용이다."""
+    trouble = NAVER_TROUBLE.get(result.naver, "")
     if not result.items:
-        return "상품 페이지를 하나도 읽지 못했습니다. 쇼핑몰이 읽기를 막았거나 상품 한 개짜리 쪽 주소가 아닙니다. 다른 쇼핑몰의 상품 페이지 주소로 다시 해 보세요."
+        return trouble or ("상품 페이지를 하나도 읽지 못했습니다. 쇼핑몰이 읽기를 막았거나 상품 한 개짜리 쪽 주소가 아닙니다. "
+                           "다른 쇼핑몰의 상품 페이지 주소로 다시 해 보세요.")
     lines = []
     for i, item in enumerate(result.items, 1):
         digits, unit = money(item)
@@ -508,4 +616,4 @@ def report(result: Result, shown: bool) -> str:
     if result.indirect:
         tail += (f"\n{', '.join(result.indirect)}은(는) 쇼핑몰이 읽기를 막아 사진 없이 검색에 나온 이름과 값만 띄웠습니다. "
                  "그 값은 지금과 다를 수 있다고 한마디 덧붙이세요.")
-    return head + "\n값이 싼 순서:\n" + "\n".join(lines) + tail
+    return head + "\n값이 싼 순서:\n" + "\n".join(lines) + tail + ("\n" + trouble if trouble else "")
