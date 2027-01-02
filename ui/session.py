@@ -11,6 +11,7 @@ from pathlib import Path
 import main
 from assistant.ears import Ears, Transcriber, split_wake_word
 from assistant.skills import run_skill
+from assistant import shop as shopping
 try:
     from assistant.bargein import speak
 except ImportError:  # an older assistant package without barge-in
@@ -230,6 +231,11 @@ class Session:
                 self._say("다음에 또 불러 주세요.")
                 self.state = "closing"
                 self.events.put(("close", ""))
+                return
+            picked = shopping.BOARD.heard(text)   # 물건 찾기 화면이 떠 있을 때의 "2번 자세히"
+            if picked:
+                self.events.put(("notice", picked))
+                self.state = "standby" if self.mic else "keyboard"
                 return
         self.state, self.tool = "thinking", ""
         try:
