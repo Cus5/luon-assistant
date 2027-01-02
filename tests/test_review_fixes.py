@@ -396,13 +396,14 @@ def test_settings_file_mistakes_get_a_plain_message(tmp_path):
 
 def test_slow_answer_is_not_reported_as_no_internet():
     import anthropic
-    import httpx
 
     import main
 
-    request = httpx.Request("POST", "https://api.example/v1/messages")
-    assert "오래 걸려" in main.describe_error(anthropic.APITimeoutError(request=request))
-    assert "인터넷" in main.describe_error(anthropic.APIConnectionError(request=request))
+    if not hasattr(anthropic, "APITimeoutError"):
+        pytest.skip("검사용 가짜 anthropic에는 시간 초과 오류가 없다")
+    slow = anthropic.APITimeoutError.__new__(anthropic.APITimeoutError)          # 만들 때 필요한 요청 객체 없이 종류만 본다
+    offline = anthropic.APIConnectionError.__new__(anthropic.APIConnectionError)
+    assert "오래 걸려" in main.describe_error(slow) and "인터넷" in main.describe_error(offline)
 
 
 # ---- 화면 ---------------------------------------------------------------------
