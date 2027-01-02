@@ -19,7 +19,8 @@ HI, MID, LOW, LINE, ACCENT, ALERT = "#f4f6ff", "#a0adc5", "#7d89a3", "#1e2536", 
 DIN = "Bahnschrift"
 WEEKDAYS = "월화수목금토일"
 ORB_RENDER = 280  # the orb is drawn this large and stretched; drawing it at screen size is too slow
-SENTENCE = re.compile(r"^(.{6,70}?[.!?][\"”’)]?)\s+(\S.*)$", re.S)
+# 큰 글씨로 보일 첫 문장. '1. 우유 사기'나 '1.5배'의 마침표에서는 끊지 않는다.
+SENTENCE = re.compile(r"^(.{6,70}?(?:(?<!\d)\.|[!?])[\"”’)]?)\s+(\S.*)$", re.S)
 TITLES = {"chat": "대화", "history": "대화 기록", "tasks": "목표와 학습", "notes": "메모",
           "timer": "타이머", "guide": "사용 방법", "learn": "배운 내용"}
 # 사용 방법 화면의 첫 묶음. AI가 연결되어 있을 때 스킬로 할 수 있는 일을 말투 그대로 적는다(없는 능력은 적지 않는다).
@@ -274,7 +275,8 @@ class Stage:
         elif page == "guide":
             self._document(guide_rows(self.name, getattr(self.s, "local", False),
                                       "Ctrl+M  마이크 전환    ·    Ctrl+J  미니 창    ·    F11  전체 화면\n"
-                                      "Ctrl+H  대화 기록    ·    Ctrl+L  대화 전체    ·    Esc  처음으로"), top, S(1000))
+                                      "Ctrl+H  대화 기록    ·    Ctrl+L  대화 전체    ·    Esc  처음으로\n"
+                                      "F1  사용 방법    ·    Ctrl+G  목표와 학습    ·    Ctrl+N  메모    ·    Ctrl+T  타이머"), top, S(1000))
         elif page == "history":
             rows = []
             for turn in reversed(self.s.ctx.memory.recent_exchanges(100) if self.s.ctx else []):

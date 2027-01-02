@@ -284,7 +284,7 @@ class Desk:
                     if not self.stop.is_set() and webbrowser.open(base+urllib.parse.quote(m[1])):
                         done.append(site)
                 return "검색 창 열기 요청  "+(", ".join(done) or "실패")
-        if re.match(r"일정 등록\s+\d",text):
+        if re.match(r"일정 등록\s+\d{4}[-./]",text):  # "일정 등록 3시에 치과" 같은 말은 AI가 달력에 넣도록 넘긴다
             return "날짜, 시각, 소요 시간(분), 제목을 적어 주세요. 예시  일정 등록 2027-05-01 15:00 60 회의"
         if text in ("AI 협업","상품 비교","쇼핑 검색","예측 평가","AI 평가"):
             return HELP

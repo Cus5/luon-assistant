@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import queue
+import re
 import threading
 import time
 from datetime import datetime
@@ -74,8 +75,8 @@ class Session:
             self.decide(False)
             self.events.put(("notice", self.desk.pause(True)))
             return True
-        if not text.strip() or not self.brain or self.state in ("confirm", "thinking", "closing"):
-            return False
+        if not text.strip() or not self.brain or self.state in ("confirm", "thinking", "closing", "failed"):
+            return False  # 멈춘 뒤에 받아 두면 아무도 읽지 않는 요청이 된다
         try:
             self.requests.put_nowait(text.strip())
         except queue.Full:
@@ -174,7 +175,7 @@ class Session:
 
     def hush(self):
         """Stop the sentence being spoken. Returns whether there was one."""
-        speaking = self.state == "speaking"
+        speaking = self.state in ("speaking", "confirm")  # 확인 질문을 읽는 중에도 멈출 수 있다
         if speaking:
             self.hushed.set()
         return speaking
@@ -188,8 +189,9 @@ class Session:
             self.voice, text, self.ears if listen and self.mic else None,
             mode=getattr(self.config, "barge_in", "off"), wake_words=self.wake_words,
             fuzzy=getattr(self.config, "wake_fuzzy", True),
+            # 확인 질문을 읽는 도중에 실행·취소를 누르면 끝까지 읽지 않고 바로 따른다.
             should_stop=lambda: (self.hushed.is_set() or self.stop.is_set() or not self.sound
-                                 or (listen and not self.requests.empty())),
+                                 or not self.decision.empty() or (listen and not self.requests.empty())),
         )
 
     def _say(self, text, kind="assistant"):
@@ -215,8 +217,10 @@ class Session:
             if self.desk:
                 try:
                     result = self.desk.command(text, self._silent_confirm, self.config, self.offline_launch)
-                except Exception:
+                except Exception as exc:
                     result = "이 요청을 처리하지 못했어요. 입력 형식과 연결 상태를 확인해 주세요."
+                    if isinstance(exc, ValueError) and re.search("[가-힣]", str(exc)):
+                        result = str(exc)  # "서로 다른 기록 두 개를 지정해 주세요."처럼 무엇이 틀렸는지 알려 주는 말
                 if result is not None:
                     self.events.put(("desk", result))
                     self.state = "standby" if self.mic else "keyboard"
@@ -248,7 +252,10 @@ class Session:
         except Exception as exc:
             self.events.put(("error", main.describe_error(exc)))
         else:
-            self._say(answer, "briefing" if briefing else "assistant")
+            try:
+                self._say(answer, "briefing" if briefing else "assistant")
+            except Exception as exc:  # noqa: BLE001 - 소리를 못 내도 다음 말은 받을 수 있어야 한다
+                self.events.put(("error", f"답을 소리로 읽지 못했어요. ({type(exc).__name__})"))
         finally:
             self.tool = ""
             self.events.put(("refresh", ""))
@@ -375,7 +382,8 @@ class Session:
         path = self.config.data_path / "notes.md"
         if not path.is_file():
             return []
-        return [s.removeprefix("- ") for s in path.read_text("utf-8").splitlines() if s.strip()][::-1]
+        # 메모장에서 다른 글자 방식으로 다시 저장한 파일도 화면은 띄운다.
+        return [s.removeprefix("- ") for s in path.read_text("utf-8", errors="replace").splitlines() if s.strip()][::-1]
 
     def add_note(self, text):
         return run_skill("add_note", {"text": text.strip()}, self.ctx)

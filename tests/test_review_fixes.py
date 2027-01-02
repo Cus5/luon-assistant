@@ -403,3 +403,65 @@ def test_slow_answer_is_not_reported_as_no_internet():
     request = httpx.Request("POST", "https://api.example/v1/messages")
     assert "오래 걸려" in main.describe_error(anthropic.APITimeoutError(request=request))
     assert "인터넷" in main.describe_error(anthropic.APIConnectionError(request=request))
+
+
+# ---- 화면 ---------------------------------------------------------------------
+
+
+def test_headline_does_not_break_at_a_list_number():
+    from ui.stage import split_answer
+
+    head, rest = split_answer("오늘 할 일은 1. 우유 사기 2. 빨래 돌리기 3. 숙제 4. 운동 네 가지예요. 하나씩 해 봐요.")
+    assert head.endswith("네 가지예요.") and rest == "하나씩 해 봐요."
+    assert split_answer("내일은 비가 올 것 같아요. 우산을 챙기세요. 기온은 어제보다 2.5도 낮고 바람도 조금 세게 불 거예요.")[0] == "내일은 비가 올 것 같아요."
+
+
+def test_desk_leaves_spoken_calendar_requests_to_the_ai(tmp_path):
+    from ui.desk import Desk
+
+    desk = Desk(tmp_path)
+    config = Config(data_dir=str(tmp_path))
+    assert desk.command("일정 등록 3시에 치과", lambda q: False, config, False) is None
+    assert desk.command("일정 등록 15일 오후 2시 병원", lambda q: False, config, False) is None
+
+
+class _Voice:
+    def __init__(self):
+        self.said = []
+
+    def say(self, text):
+        self.said.append(text)
+
+
+def _session(tmp_path):
+    from ui.session import Session
+
+    session = Session(Config(data_dir=str(tmp_path)), mic=False, sound=True, local=True)
+    return session
+
+
+def test_clicking_the_answer_stops_the_question_being_read(tmp_path, monkeypatch):
+    import ui.session as session_module
+
+    session = _session(tmp_path)
+    session.voice = _Voice()
+    checks = []
+
+    def fake_speak(voice, text, ears, should_stop=None, **more):
+        checks.append(should_stop())
+        session.decide(True)              # 읽는 도중에 '실행'을 눌렀다
+        checks.append(should_stop())
+
+    monkeypatch.setattr(session_module, "speak", fake_speak)
+    assert session._confirm("컴퓨터를 끌까요?") is True and checks == [False, True]
+    session.state = "confirm"
+    assert session.hush() is True         # Esc로도 읽기를 멈출 수 있다
+
+
+def test_failed_session_refuses_input_instead_of_swallowing_it(tmp_path):
+    session = _session(tmp_path)
+    session.brain = object()
+    session.state = "failed"
+    assert session.submit("안녕") is False and session.requests.empty()
+    session.state = "keyboard"
+    assert session.submit("안녕") is True
