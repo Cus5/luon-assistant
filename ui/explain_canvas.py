@@ -215,16 +215,19 @@ class ExplainCanvas(ShopCanvas):
         self.rail()
         x, width = 624, 1224
         y = self.head(x, 141, explain.points_title(item), width)
+        font = self.font(21, True)                # 제목이 길면 제목 칸을 넓힌다("흔들린 분자가 빛을 다시 냅니다")
+        name = min(400, max([220] + [font.measure(point.title) / self.scale + 16 for point in item.points]))
+        room = width - 64 - name
         for i, point in enumerate(item.points):
-            height = 67 + 28 * max(0, self.lines(point.text, 19, 940, 2) - 1)
+            height = 67 + 28 * max(0, self.lines(point.text, 19, room, 2) - 1)
             if y + height > BOTTOM:
                 break
             if i:
                 self.rule(x, y, width)
             self.badge(x, y + 21, i + 1, 26)
-            self.text(x + 48, y + 34, point.title, 21, bold=True, width=220)
+            self.text(x + 48, y + 34, point.title, 21, bold=True, width=name)
             if point.text:
-                self.rich(x + 284, y + 34, point.text, point.strong, 19, 940, 2, 28 / 19)
+                self.rich(x + 64 + name, y + 34, point.text, point.strong, 19, room, 2, 28 / 19)
             self.zone(x, y, width, height, lambda index=i: self.deeper(index))
             y += height
         if item.numbers and y + 190 < BOTTOM:
@@ -250,28 +253,33 @@ class ExplainCanvas(ShopCanvas):
     def table(self, x, top, width):
         item = self.result
         line = self.head(x, top, item.table_title or "비교", width)
-        column = (width - 104) / len(item.columns)
-        size = 17 if column >= 230 else 15
+        font = self.font(15, False, False)       # 줄 이름이 길면 그 칸을 넓힌다("주행 중 배기가스")
+        side = min(170, max([72] + [font.measure(label) / self.scale for label, _ in item.rows])) + 32
+        column = (width - side) / len(item.columns)
+        size = 17 if column >= 220 else 15
         for i, name in enumerate(item.columns):
-            self.text(x + 104 + column * i, line + 24, name, 15, ACCENT, bold=True, width=column - 14, din=False)
+            self.text(x + side + column * i, line + 24, name, 15, ACCENT, bold=True, width=column - 14, din=False)
         y = line + 45
         for label, cells in item.rows:
             if y + 47 > BOTTOM:
                 break
             self.rule(x, y, width)
-            self.text(x, y + 24, label, 15, LOW, width=96, din=False)
+            self.text(x, y + 24, label, 15, LOW, width=side - 16, din=False)
             for i, cell in enumerate(cells):
-                self.text(x + 104 + column * i, y + 24, cell or "–", size, HI if cell else LOW, width=column - 14, din=False)
+                self.text(x + side + column * i, y + 24, cell or "–", size, HI if cell else LOW, width=column - 14, din=False)
             y += 47
 
     def notes(self, x, top, width):
         item = self.result
         y = self.head(x, top, explain.notes_title(item), width)
         before = None
+        font = self.font(14, True, False)         # "오해", "사실"보다 긴 이름이 있으면 이름을 글 위에 쓴다("구름은 왜 흴까")
+        stacked = any(font.measure(note.label) / self.scale > 58 for note in item.notes)
         for i, note in enumerate(item.notes):
-            inner = width - 64 if note.label else width
-            height = 26 + 25 * self.lines(note.text, 17, inner, 3)
-            paired = before == "오해" and note.label in explain.GOOD_LABELS   # 오해와 사실은 한 묶음으로 붙인다
+            above = stacked and bool(note.label)
+            inner = width - 64 if note.label and not above else width
+            height = 26 + 25 * self.lines(note.text, 17, inner, 3) + (27 if above else 0)
+            paired = not stacked and before == "오해" and note.label in explain.GOOD_LABELS   # 오해와 사실은 한 묶음으로 붙인다
             if paired:
                 y -= 12
             if y + height > BOTTOM:
@@ -279,10 +287,10 @@ class ExplainCanvas(ShopCanvas):
             if i and not paired:
                 self.rule(x, y, width)
             if note.label:
-                self.text(x, y + 27, note.label, 14, ACCENT if note.label in explain.GOOD_LABELS else MID, bold=True,
-                          width=58, din=False)
-            self.text(x + width - inner, y + 27, note.text, 17, MID if note.label == "오해" else HI, width=inner,
-                      lines=3, gap=25 / 17, din=False)
+                self.text(x, y + 27, note.label, 15 if above else 14, ACCENT if note.label in explain.GOOD_LABELS else MID,
+                          bold=True, width=width if above else 58, din=False)
+            self.text(x + width - inner, y + (54 if above else 27), note.text, 17, MID if note.label == "오해" else HI,
+                      width=inner, lines=3, gap=25 / 17, din=False)
             y += height
             before = note.label
 
@@ -360,9 +368,9 @@ class ExplainCanvas(ShopCanvas):
         self.text(24, 66, item.headline, 23, bold=True, width=self.balanced(item.headline, 23, 398, 2), lines=2, gap=31 / 23)
         y = 66 + 31 * count + 4
         if item.summary:
-            count = self.lines(item.summary, 15, 380, 3)
+            count = self.lines(item.summary, 15, 380, 4)
             self.box(24, y, 3, count * 23, ACCENT)
-            self.text(38, y + 12, item.summary, 15, width=380, lines=3, gap=23 / 15)
+            self.text(38, y + 12, item.summary, 15, width=380, lines=4, gap=23 / 15)
             y += count * 23 + 46
         else:
             y += 20

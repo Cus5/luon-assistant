@@ -166,6 +166,30 @@ def test_canvas_draws_every_part_inside_the_window(board, size):
         root.destroy()
 
 
+def test_long_row_names_and_a_two_sentence_summary_are_not_cut(board):
+    """실제 AI가 쓴 설명에서 잘렸던 것들: 긴 줄 이름, 작은 창의 요약."""
+    summary = ("전기차는 엔진 없이 충전한 전기로만 달리고, 하이브리드차는 엔진과 모터를 함께 쓰며 기름을 넣습니다. "
+               "집이나 직장에서 충전하기 쉬우면 전기차가, 어렵다면 하이브리드차가 편합니다.")
+    points = [{"title": "흔들린 분자가 빛을 다시 냅니다", "text": "흔들리는 전자는 작은 안테나처럼 빛을 여러 방향으로 내보냅니다."},
+              {"title": "사건의 지평선", "text": "이 안으로 들어간 것은 다시 나올 수 없어요."}]
+    notes = [{"label": "오해", "text": "공기가 파란색으로 물드는 것이 아닙니다."}, {"label": "구름은 왜 흴까", "text": "물방울이 모든 색을 흩뜨립니다."}]
+    item = explain.build(**full(summary=summary, points=points, notes=notes, numbers=[], table={"columns": ["전기차", "하이브리드차"], "rows": [
+        {"label": "주행 중 배기가스", "cells": ["없음", "있지만 적은 편"]}, {"label": "엔진오일 교환", "cells": ["필요 없음", "필요함"]}]}))
+    root, host, canvas = _canvas(item)
+    try:
+        canvas.winfo_width, canvas.winfo_height = (lambda: 1920), (lambda: 1080)
+        canvas.paint()
+        assert "주행 중 배기가스" in _texts(canvas) and "있지만 적은 편" in _texts(canvas)
+        assert "흔들린 분자가 빛을 다시 냅니다" in _texts(canvas) and "구름은 왜 흴까" in _texts(canvas)
+        for i in canvas.find_all():
+            assert canvas.bbox(i)[2] <= 1922, canvas.itemcget(i, "text")
+        canvas.winfo_width, canvas.winfo_height = (lambda: 446), (lambda: 616)
+        canvas.paint()
+        assert any(t.endswith("편합니다.") for t in _texts(canvas)) and "사건의 지평선" in _texts(canvas)
+    finally:
+        root.destroy()
+
+
 def test_canvas_keys_ask_for_more_or_move_the_step(board):
     said = []
     root, host, canvas = _canvas(explain.build(**full()), said)
