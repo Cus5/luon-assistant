@@ -48,12 +48,9 @@ def test_orb_frame_keeps_its_size_and_changes_with_time_and_voice():
 
 
 def test_usage_page_lists_only_abilities_that_exist():
-    import pathlib
-
-    from assistant.skills import REGISTRY, load_skills
+    from assistant.skills import REGISTRY       # conftest가 스킬을 이미 불러 두었다
     from ui.stage import ABILITIES, guide_rows
 
-    load_skills(pathlib.Path(__file__).resolve().parent.parent / "skills")
     needed = ["show_products", "get_calendar", "check_mail", "add_calendar_event", "tidy_folder", "find_files", "undo_file_moves",
               "design_3d", "write_report", "make_slides", "look_at_screen", "look_at_camera", "open_website", "set_volume",
               "set_brightness", "set_timer", "control_device", "open_connection_setup", "start_background_task"]
