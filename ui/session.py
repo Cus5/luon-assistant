@@ -279,6 +279,11 @@ class Session:
             self.ears.on_frame = self._frame
             self.ears.on_transcribing = self._transcribing
         awake = time.monotonic() < self.until
+        # A short "론" can end after 150 ms. Preserve the normal command threshold.
+        detector = getattr(self.ears, "detector", None)
+        if detector is not None and "론" in self.wake_words:
+            from assistant.ears import FRAME_MS
+            detector.min_speech_frames = (240 if awake else 150) // FRAME_MS
         if self.until and not awake:
             self.until = 0
             self._cue("sleep")
