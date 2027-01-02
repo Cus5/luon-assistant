@@ -67,7 +67,10 @@ def test_display_once_and_manual_refresh(tmp_path, monkeypatch):
     w = Window.__new__(Window)
     w.s = SimpleNamespace(config=config, brain=True)
     w.root = SimpleNamespace(state=lambda: "normal")
-    w.go = pages.append
+    monkeypatch.setattr(win, "BriefCanvas", lambda host, rows: pages.append(rows) or True)
+    w.brief = None
+    w.compact = False
+    w.entry = SimpleNamespace(get=lambda: "입력 중")
     w.morning_row = w.morning_day = None
     w.morning_poll = 0
     w.question = True
@@ -77,10 +80,14 @@ def test_display_once_and_manual_refresh(tmp_path, monkeypatch):
     assert not pages
     w.question = False
     w._morning(2)
-    assert pages == ["chat"] and "확인 불가" in w.chat_rows()[0][1]
+    assert not pages
+    w.entry = SimpleNamespace(get=lambda: "")
+    w._morning(3)
+    assert pages == [[]] and w.brief
     w._morning(65)
-    assert not w.morning_row and not w.messages
+    assert w.brief and not w.morning_row and not w.messages
+    w.brief = None
     path.write_text(json.dumps({"as_of": NOW.isoformat(), "open_orders": 4}), encoding="utf8")
     w._event("morning", "")
     w._morning(66)
-    assert "미체결 4" in w.chat_rows()[0][1] and pages == ["chat", "chat"]
+    assert pages[1][0].open_count == "4" and len(pages) == 2

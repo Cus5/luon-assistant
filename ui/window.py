@@ -17,7 +17,9 @@ from .orb import INK, Orb, backdrop
 from .stage import Stage
 from .shop_canvas import ShopCanvas
 from assistant import shop as shopping
-from .morning import KST, claim_day, read_report
+from .morning import KST, claim_day, load_report
+from .briefing import accounts
+from .brief_canvas import BriefCanvas
 from local_brain import HELP
 
 WHITE = "#f4f6ff"
@@ -95,6 +97,7 @@ class Window(Stage):
         shopping.BOARD.attached = True
         self.morning_day = self.morning_row = None
         self.morning_manual = False
+        self.brief = None
         self.morning_poll = self.morning_expiry = 0.
         self.entry_hint = ""
         self.c.bind("<Button-1>", self._click)
@@ -234,6 +237,8 @@ class Window(Stage):
         self.status_key = None
 
     def go(self, page):
+        if getattr(self, "brief", None):
+            self.brief.close()
         if self.question:
             return
         if page != "chat":
@@ -266,6 +271,8 @@ class Window(Stage):
         self.layout = None
 
     def mini(self):
+        if self.brief:
+            self.brief.close()
         if not self.question:
             self.compact = not self.compact
             self._resize()
@@ -588,6 +595,8 @@ class Window(Stage):
         elif kind == "confirm":
             if self.shop:
                 self.shop.close()   # 확인 질문은 이 화면 아래에 있다
+            if getattr(self, "brief", None):
+                self.brief.close()
             if self.compact:
                 self.mini()
             self.question = value
@@ -629,7 +638,8 @@ class Window(Stage):
         if self.morning_row and now >= self.morning_expiry:
             self.morning_row = self.last_doc = self.layout = None
             self.last_render = None
-        if self.question or (not self.morning_manual and now < self.morning_poll):
+        if self.question or self.brief or (not self.morning_manual and
+                (now < self.morning_poll or self.compact or self.entry.get())):
             return
         self.morning_poll = now + 1
         source = getattr(self.s.config, "morning_report", "")
@@ -647,9 +657,9 @@ class Window(Stage):
             self.morning_day = clock.date()
         if due or self.morning_manual:
             self.morning_manual = False
-            self.morning_row = ("아침 브리핑  ·  읽기 전용", read_report(source, clock))
-            self.morning_expiry = now + 60
-            self.go("chat")
+            if self.compact:
+                self.mini()
+            self.brief = BriefCanvas(self, accounts(load_report(source), clock))
 
     def _shopping(self, kind, value):
         """물건 찾기 화면을 띄우거나(show), 하나를 크게 보이거나(detail), 비교표로 돌아간다(back)."""
