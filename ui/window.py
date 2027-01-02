@@ -15,13 +15,12 @@ from PIL import Image, ImageChops, ImageTk
 from .icons import glyph, panel
 from .orb import INK, Orb, backdrop
 from .seen import visible
-from .stage import Stage
+from .stage import Stage, guide_rows
 from .shop_canvas import ShopCanvas
 from assistant import shop as shopping
 from .morning import KST, claim_day, load_report
 from .briefing import accounts
 from .brief_canvas import BriefCanvas
-from local_brain import HELP
 
 WHITE = "#f4f6ff"
 SUB = "#a0adc5"
@@ -418,7 +417,8 @@ class Window(Stage):
             for x,icon,text,target in ((76,"note","메모","notes"),(193,"timer","타이머","timer"),(339,"check","목표와 학습","tasks")):
                 self.pill(x,461,148 if x==339 else 106,text,lambda p=target:self.go(p),icon)
         elif page == "guide":
-            self._document([("루온 사용법",HELP), ("단축키", "Ctrl+M  마이크 전환    ·    Ctrl+J  미니 창\nCtrl+H  대화 기록    ·    Esc  처음으로")],124,532)
+            self._document(guide_rows(self.name, getattr(self.s, "local", False),
+                                      "Ctrl+M  마이크 전환    ·    Ctrl+J  미니 창\nCtrl+H  대화 기록    ·    Esc  처음으로"),124,532)
         elif page == "history":
             items = self.s.ctx.memory.recent_exchanges(100) if self.s.ctx else []
             rows = []

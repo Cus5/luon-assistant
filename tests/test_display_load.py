@@ -45,3 +45,20 @@ def test_orb_frame_keeps_its_size_and_changes_with_time_and_voice():
         for other in (later, loud, thinking):
             assert np.abs(first - np.asarray(other, dtype="i")).mean() > .5
         assert np.array_equal(first, np.asarray(orb.render(1.0), dtype="i"))      # 같은 때는 같은 그림
+
+
+def test_usage_page_lists_only_abilities_that_exist():
+    import pathlib
+
+    from assistant.skills import REGISTRY, load_skills
+    from ui.stage import ABILITIES, guide_rows
+
+    load_skills(pathlib.Path(__file__).resolve().parent.parent / "skills")
+    needed = ["show_products", "get_calendar", "check_mail", "add_calendar_event", "tidy_folder", "find_files", "undo_file_moves",
+              "design_3d", "write_report", "make_slides", "look_at_screen", "look_at_camera", "open_website", "set_volume",
+              "set_brightness", "set_timer", "control_device", "open_connection_setup", "start_background_task"]
+    assert [name for name in needed if name not in REGISTRY] == []          # 안내에 적은 일은 모두 실제 능력이 있다
+    online, offline = guide_rows("루온", False, "단축키"), guide_rows("루온", True, "단축키")
+    assert online[0][0] == "말로 시킬 수 있는 일" and offline[0][0].startswith("AI를 연결하면")
+    assert "“루온”" in online[0][1] and "{name}" not in online[0][1] and online[-1] == ("단축키", "단축키")
+    assert len(online) == 3 and "{" not in ABILITIES.replace("{name}", "")

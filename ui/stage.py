@@ -22,6 +22,29 @@ ORB_RENDER = 280  # the orb is drawn this large and stretched; drawing it at scr
 SENTENCE = re.compile(r"^(.{6,70}?[.!?][\"”’)]?)\s+(\S.*)$", re.S)
 TITLES = {"chat": "대화", "history": "대화 기록", "tasks": "목표와 학습", "notes": "메모",
           "timer": "타이머", "guide": "사용 방법", "learn": "배운 내용"}
+# 사용 방법 화면의 첫 묶음. AI가 연결되어 있을 때 스킬로 할 수 있는 일을 말투 그대로 적는다(없는 능력은 적지 않는다).
+ABILITIES = """“{name}” 하고 부른 뒤 평소 말하듯 시키면 돼요.
+
+물건 찾기  슈퍼싱글 침대 찾아 줘 · 2번 자세히 · 30만 원 아래만
+일정과 메일  오늘 일정 알려 줘 · 새 메일 있어? · 내일 3시에 회의 넣어 줘
+파일  다운로드 폴더 정리해 줘 · 어제 받은 PDF 찾아 줘 · 방금 정리 되돌려 줘
+만들기  머그컵 3D로 만들어 줘 · 보고서 써 줘 · 발표 자료 만들어 줘
+보기  화면 좀 봐 줘 · 카메라로 이거 봐 줘
+컴퓨터  유튜브 열어 줘 · 볼륨 30으로 · 화면 밝게 · 10분 뒤에 알려 줘
+집  거실 불 켜 줘 · TV 꺼 줘
+
+일정과 메일, 집 안 기기는 먼저 연결해 두어야 해요. “연결 설정 열어 줘”라고 해 보세요.
+오래 걸리는 일은 “맡아서 해 줘”라고 하면 뒤에서 하고, 끝나면 알려 줘요.
+되돌리기 어려운 일은 하기 전에 한 번 더 물어봐요."""
+
+
+def guide_rows(name: str, local: bool, keys: str) -> list:
+    """사용 방법 화면에 보일 묶음들."""
+    from local_brain import HELP
+    title = "AI를 연결하면 말로 시킬 수 있는 일" if local else "말로 시킬 수 있는 일"
+    return [(title, ABILITIES.format(name=name)), ("글로 적어 바로 시키기", HELP), ("단축키", keys)]
+
+
 HINTS = {"home": "{name}에게 물어보세요", "chat": "메시지 입력", "notes": "새 메모 작성",
          "timer": "시간 입력   예) 3분 20초", "tasks": "새 목표 입력"}
 
@@ -249,9 +272,9 @@ class Stage:
         if page == "chat":
             self._document(self.chat_rows(), top, bottom, not self.morning_row)
         elif page == "guide":
-            from local_brain import HELP
-            self._document([("루온 사용법", HELP), ("단축키", "Ctrl+M  마이크 전환    ·    Ctrl+J  미니 창    ·    F11  전체 화면\n"
-                                                              "Ctrl+H  대화 기록    ·    Ctrl+L  대화 전체    ·    Esc  처음으로")], top, S(1000))
+            self._document(guide_rows(self.name, getattr(self.s, "local", False),
+                                      "Ctrl+M  마이크 전환    ·    Ctrl+J  미니 창    ·    F11  전체 화면\n"
+                                      "Ctrl+H  대화 기록    ·    Ctrl+L  대화 전체    ·    Esc  처음으로"), top, S(1000))
         elif page == "history":
             rows = []
             for turn in reversed(self.s.ctx.memory.recent_exchanges(100) if self.s.ctx else []):
