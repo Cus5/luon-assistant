@@ -64,7 +64,7 @@ def test_reads_name_price_photo_brand_and_rating_from_a_product_page():
 
 
 def test_page_without_structured_data_uses_preview_tags_and_the_price_next_to_the_name():
-    fetch = web({"https://shop.example/p/2": page("가짜 패브릭 침대", 799000, ld=False, extra="배송비 포함")})
+    fetch = web({"https://shop.example/p/2": page("가짜 패브릭 침대", 799000, ld=False, tagged=799000, extra="배송비 포함")})
     [item] = shop.read("https://shop.example/p/2", fetch)
     assert (item.name, item.price, item.shipping) == ("가짜 패브릭 침대", 799000, "값에 포함")
     assert item.mall == "shop.example"
@@ -91,6 +91,56 @@ def test_listing_page_gives_each_product_its_own_address():
     text = f'<script type="application/ld+json">{json.dumps({"@type": "ItemList", "itemListElement": nodes})}</script>'
     items = shop.parse(text, "https://shop.example/list")
     assert len(items) == shop.MAX_ITEMS and items[2].url == "https://shop.example/p/3" and items[2].price == 3000
+
+
+def test_pages_that_are_not_a_single_product_are_not_read_as_one():
+    search = page("'후드티' 관련 상품 찾기", 90300, ld=False)                       # 값이 보여도 상품 표식이 없다
+    group = search.replace("<head>", '<head><meta property="og:type" content="product.group">')
+    empty = '<meta property="og:type" content="product"><meta property="og:title" content="가게 첫 화면">'
+    for text in (search, group, empty):
+        assert shop.parse(text, "https://shop.example/search") == []
+
+
+def test_book_pages_are_read_like_products():
+    node = {"@type": "Book", "name": "가짜 책", "image": "/img/cover.png", "offers": {"@type": "Offer", "price": "19800", "priceCurrency": "KRW"}}
+    [item] = shop.parse(f'<script type="application/ld+json">{json.dumps(node, ensure_ascii=False)}</script>', "https://www.yes24.com/Product/Goods/1")
+    assert (item.name, item.price, item.mall) == ("가짜 책", 19800, "예스24")
+    tagged = '<meta property="og:type" content="books.book"><meta property="og:title" content="가짜 책 둘 | 지은이"><meta property="og:price" content="16200"><meta property="og:image" content="/c.png">'
+    [item] = shop.parse(tagged, "https://www.aladin.co.kr/shop/wproduct.aspx?ItemId=1")
+    assert (item.name, item.price, item.mall) == ("가짜 책 둘", 16200, "알라딘")
+
+
+def test_mall_names_come_from_the_address():
+    names = {"https://www.coupang.com/vp/products/1": "쿠팡", "https://emart.ssg.com/item/1": "이마트몰", "https://www.ssg.com/item/1": "SSG",
+             "https://www.e-himart.co.kr/app/goods/1": "하이마트", "https://prod.danawa.com/info/?pcode=1": "다나와",
+             "https://hottracks.kyobobook.co.kr/ht/1": "핫트랙스", "https://product.kyobobook.co.kr/detail/1": "교보문고",
+             "https://www.samsung.com/sec/buds/": "삼성닷컴", "https://notcoupang.com/x": "notcoupang.com"}
+    for url, name in names.items():
+        assert shop.mall_name(url, "") == name
+    assert "쿠팡" in shop.GUIDE and shop.GUIDE in REGISTRY["show_products"].description
+
+
+def test_shop_that_refuses_reading_is_shown_from_search_results_and_marked(monkeypatch):
+    monkeypatch.setattr(shop, "safe_url", lambda url: url if url.startswith("https://www.") else None)
+    fetch = web({"https://www.a.example/1": page("가짜 마우스 가", 40000)})
+    entries = [
+        {"url": "https://www.coupang.com/vp/products/1", "name": "가짜 마우스 쿠팡", "price": 37830, "specs": [{"name": "연결", "value": "무선"}]},
+        {"url": "https://www.a.example/1", "name": "AI가 준 다른 이름", "price": 1},                 # 읽히는 곳은 페이지의 것만 쓴다
+        {"url": "https://www.11st.co.kr/products/2", "name": "가짜 마우스 11번가"},                   # 값은 모른다
+        {"url": "https://www.gmarket.co.kr/item/3"},                                                 # 이름도 없으면 뺀다
+        {"url": "http://127.0.0.1:8765/x", "name": "안쪽 주소"},                                     # 안전하지 않은 주소는 뺀다
+        {"url": "https://www.oliveyoung.co.kr/4", "name": "가짜", "price": "공짜"},
+    ]
+    result = shop.gather("마우스", entries, ["연결"], fetch=fetch)
+    first, second, third, fourth = result.items
+    assert (first.name, first.price, first.source, first.mall, first.note) == ("가짜 마우스 쿠팡", 37830, "search", "쿠팡", "검색에 나온 값")
+    assert first.photo is None and first.cell("연결") == "무선" and not first.sure
+    assert (second.name, second.price, second.source, second.note) == ("가짜 마우스 가", 40000, "page", "")
+    assert (third.mall, third.price, third.note, fourth.price) == ("11번가", None, "", None)
+    assert result.best is second                                   # '가장 쌈'은 직접 읽은 값에만 붙는다
+    assert result.indirect == ["쿠팡", "11번가", "올리브영"] and result.failed == ["G마켓", "127.0.0.1"]
+    text = shop.report(result, True)
+    assert "1번 가짜 마우스 쿠팡 / 37,830원 (검색에 나온 값) / 쿠팡" in text and "읽기를 막아" in text
 
 
 def test_junk_pages_never_raise():

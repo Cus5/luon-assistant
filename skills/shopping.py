@@ -6,10 +6,11 @@ from assistant.skills import skill
 
 @skill(
     "show_products",
-    "사용자가 어떤 물건을 찾아 달라, 추천해 달라, 비교해 달라고 하면 쓴다. 먼저 web_search로 그 물건을 파는 쇼핑몰의 "
-    "상품 페이지(상품 하나만 있는 쪽) 주소를 네 개에서 여섯 개 찾고, 그 주소들을 넘기면 각 페이지에서 이름, 값, 사진을 읽어 "
-    "사진과 비교표를 화면에 띄운다. 검색 화면만 띄우는 search_in_browser 대신 이것을 쓴다. "
-    "값과 사진은 페이지에서 읽은 것만 보여 주므로 값을 지어 넣지 않는다. 결제는 하지 않는다.",
+    "사용자가 어떤 물건을 찾아 달라, 추천해 달라, 비교해 달라고 하면 쓴다. 먼저 web_search로 그 물건에 알맞은 쇼핑몰들의 "
+    "상품 페이지(상품 하나만 있는 쪽) 주소를 네 개에서 여섯 개, 되도록 서로 다른 쇼핑몰에서 찾는다. " + shop.GUIDE + " "
+    "그 주소들을 넘기면 각 페이지에서 이름, 값, 사진을 읽어 사진과 비교표를 화면에 띄운다. "
+    "쿠팡, 11번가, G마켓, 오늘의집, 올리브영처럼 읽기를 막는 쇼핑몰이 있으니, 항목마다 검색 결과에 나온 name과 price도 함께 넣는다. "
+    "검색 화면만 띄우는 search_in_browser 대신 이것을 쓴다. 결제는 하지 않는다.",
     {
         "title": {"type": "string", "description": "찾는 물건을 짧게. 예: 슈퍼싱글 침대"},
         "items": {
@@ -19,6 +20,9 @@ from assistant.skills import skill
                 "type": "object",
                 "properties": {
                     "url": {"type": "string", "description": "쇼핑몰 상품 페이지 주소"},
+                    "name": {"type": "string", "description": "검색 결과에 나온 상품 이름. 쿠팡처럼 쇼핑몰이 읽기를 막을 때 대신 보여 준다."},
+                    "price": {"type": "integer", "description": "검색 결과에 적혀 있던 값(원). 쇼핑몰이 읽기를 막을 때만 쓰이고 "
+                                                               "'검색에 나온 값'이라고 표시된다. 적혀 있지 않았으면 빼고, 지어내지 않는다."},
                     "specs": {
                         "type": "array",
                         "description": "비교표에 넣을 칸. name은 rows에 적은 이름 그대로, value는 검색 결과에 실제로 적혀 있던 것만 짧게. 모르면 뺀다.",
@@ -67,4 +71,5 @@ def show_product_detail(ctx, number):
     shop.BOARD.post("detail", number - 1)
     item = result.items[number - 1]
     digits, unit = shop.money(item)
-    return f"{number}번 {item.name}을 화면에 크게 띄웠습니다. {item.mall}에서 {digits}{unit}입니다."
+    note = f" 다만 {item.note}이라 지금과 다를 수 있습니다." if item.note else ""
+    return f"{number}번 {item.name}을 화면에 크게 띄웠습니다. {item.mall}에서 {digits}{unit}입니다.{note}"

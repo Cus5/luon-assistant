@@ -186,7 +186,12 @@ class ShopCanvas(tk.Canvas):
         size = max(1, round(w * self.scale)), max(1, round(h * self.scale))
         if item.photo is None:
             self.box(x, y, w, h, TILE)
-            self.text(x + w / 2, y + h / 2, "사진 없음", min(15, h / 5), LOW, anchor="center")
+            if item.source == "search" and h >= 150:   # 읽기를 막은 쇼핑몰: 어디 것인지와 왜 사진이 없는지
+                self.text(x + w / 2, y + h / 2 - 14, item.mall, min(22, w / 10), MID, bold=True, anchor="center", width=w - 16)
+                self.text(x + w / 2, y + h / 2 + 16, "사진은 쇼핑몰에서 볼 수 있어요", 13, LOW, anchor="center")
+            else:
+                self.text(x + w / 2, y + h / 2, item.mall if item.source == "search" else "사진 없음", min(15, h / 5), LOW,
+                          anchor="center", width=w - 8)
             return
         key = (id(item), size)
         if key not in self.photos:
@@ -222,10 +227,13 @@ class ShopCanvas(tk.Canvas):
     @property
     def stamp(self):
         note = f"{self.result.at:%H:%M}에 쇼핑몰 페이지에서 읽은 값이에요. 쇼핑몰에서 달라질 수 있어요."
+        if self.result.indirect:
+            note += f"   직접 읽지 못한 곳(검색에 나온 값): {', '.join(self.result.indirect)}"
         return note + (f"   읽지 못한 곳: {', '.join(self.result.failed)}" if self.result.failed else "")
 
     def cheapest(self, item):
-        return item is self.result.items[0] and item.price is not None
+        """직접 읽은 값 가운데 가장 싼 물건인가. 검색에 나온 값이나 어긋난 값에는 붙이지 않는다."""
+        return item is self.result.best
 
     # ------------------------------------------------------------ 화면
 
@@ -285,8 +293,8 @@ class ShopCanvas(tk.Canvas):
             self.photo(item, x + 12, 156, 249, 214)
             self.text(x + 12, 396, item.name, 18, bold=True, width=249, lines=2, gap=24 / 18)
             right = self.price(item, x + 12, 458, 36, ACCENT if best else HI)
-            if item.unsure:
-                self.text(right + 10, 463, "값 확인 필요", 13, LOW)
+            if item.note:
+                self.text(right + 10, 463, item.note, 13, LOW)
             self.zone(x, 104, 273, 392, lambda index=number - 1: self.detail(index))
         for r, row in enumerate(rows):
             y = 496 + row_h * r
@@ -311,21 +319,23 @@ class ShopCanvas(tk.Canvas):
         count = len(self.result.items)
         good, watch = list(item.good[:2]), list(item.watch[:2])
         if self.cheapest(item) and count > 1 and len(good) < 2:
-            good.append(f"고른 {count}개 중 가장 싸요.")
+            good.append(self.lead(item) + ".")
+        if item.source == "search":
+            watch.insert(0, "쇼핑몰이 읽기를 막아, 검색에 나온 이름과 값이에요. 지금과 다를 수 있어요.")
         if item.rating and item.rating >= 4 and len(good) < 2:
             good.append(f"후기 평점이 {item.review}예요.")
-        if item.unsure and len(watch) < 2:
+        if item.source == "page" and item.unsure and len(watch) < 2:
             watch.append("페이지 안에서 값이 서로 달라요. 쇼핑몰에서 확인해 주세요.")
-        if not item.shipping and item.cell("배송비") == shop.UNKNOWN and len(watch) < 2:
+        if item.source == "page" and item.cell("배송비") == shop.UNKNOWN and len(watch) < 2:
             watch.append("배송비는 확인하지 못했어요.")
-        return [("좋은 점", text) for text in good] + [("살필 점", text) for text in watch]
+        return [("좋은 점", text) for text in good] + [("살필 점", text) for text in watch[:2]]
 
     def lead(self, item):
-        first = self.result.items[0]
-        if self.cheapest(item) and len(self.result.items) > 1:
-            return f"고른 {len(self.result.items)}개 중 가장 싸요"
-        if item.price is not None and first.price is not None and item.price > first.price and item.currency == first.currency:
-            return f"가장 싼 것보다 {item.price - first.price:,}원 비싸요" if item.currency.upper() == "KRW" else ""
+        items, best = self.result.items, self.result.best
+        if item is best and len(items) > 1:
+            return f"고른 {len(items)}개 중 가장 싸요" if item is items[0] else "직접 읽은 값 중에 가장 싸요"
+        if best and item.price is not None and item.price > best.price and item.currency.upper() == best.currency.upper() == "KRW":
+            return f"가장 싼 것보다 {item.price - best.price:,}원 비싸요"
         return ""
 
     def detail_full(self):
@@ -345,11 +355,14 @@ class ShopCanvas(tk.Canvas):
         self.text(704, 183, item.name, 38, bold=True, width=1144, lines=2, gap=48 / 38)
         y = 183 + 48 * len(name) + 22
         right = self.price(item, 704, y, 60)
+        if item.note:
+            self.text(right + 18, y + 8, item.note, 16, LOW)
         if item.high:
             right = self.text(right + 18, y, "~", 40, MID, din=True)
             self.price(item, right + 18, y, 60, value=item.high)
         y += 58
-        self.text(704, y, "  ·  ".join(part for part in (item.brand, item.mall, f"{self.result.at:%H:%M}에 확인한 값") if part), 16, MID, width=1144)
+        checked = f"{self.result.at:%H:%M}에 확인한 값" if item.source == "page" else "쇼핑몰이 읽기를 막아 직접 확인하지 못했어요"
+        self.text(704, y, "  ·  ".join(part for part in (item.brand, item.mall, checked) if part), 16, MID, width=1144)
         top = y + 70
 
         y = top
@@ -377,8 +390,8 @@ class ShopCanvas(tk.Canvas):
                 if i:
                     self.rule(704, y - 22, 520)
                 self.text(704, y, label, 14, ACCENT if label == "좋은 점" else MID, bold=True)
-                self.text(768, y, note, 17, width=456)
-                y += 44
+                self.text(768, y, note, 17, width=456, lines=2, gap=25 / 17)
+                y += 44 + 25 * (len(self.fit(note, self.font(17), 456, 2)) - 1)
 
         y = top
         self.text(1288, y, "파는 곳과 값", 19, bold=True)
@@ -418,8 +431,8 @@ class ShopCanvas(tk.Canvas):
             right = self.price(item, 130, y + 57, 22, ACCENT if best else HI)
             if best:
                 self.tag(right + 10, y + 57, size=11)
-            elif item.unsure:
-                self.text(right + 10, y + 58, "값 확인 필요", 11, LOW)
+            elif item.note:
+                self.text(right + 10, y + 58, item.note, 11, LOW)
             extra = next((item.cell(row) for row in self.result.rows if item.cell(row) != shop.UNKNOWN), item.review and "후기 " + item.review)
             self.text(130, y + 88, " · ".join(part for part in (item.mall, item.brand, extra) if part), 13, MID, width=292)
             self.zone(14, y, 418, 117, lambda index=number - 1: self.detail(index))
@@ -442,8 +455,8 @@ class ShopCanvas(tk.Canvas):
         self.text(24, 321, item.name, 17, bold=True, width=398, lines=2, gap=23 / 17)
         y = 321 + 23 * lines + 14
         right = self.price(item, 24, y, 30)
-        if item.unsure:
-            self.text(right + 10, y + 2, "값 확인 필요", 11, LOW)
+        if item.note:
+            self.text(right + 10, y + 2, item.note, 11, LOW)
         y += 34
         for row in [row for row in self.result.all_rows if item.cell(row) != shop.UNKNOWN][:max(0, int((536 - y) // 26))]:
             self.rule(24, y - 13, 398)

@@ -25,13 +25,23 @@ PAGE_LIMIT, PHOTO_LIMIT = 3_000_000, 6_000_000
 MAX_URLS, MAX_ITEMS, MAX_ROWS = 8, 8, 4
 TIMEOUT = 12
 UNKNOWN = "확인 못 함"
+# 주소로 쇼핑몰 이름을 알아낸다. 더 구체적인 주소를 앞에 둔다.
 MALLS = {
-    "hanssem.com": "한샘몰", "costco.co.kr": "코스트코", "ikea.com": "이케아", "coupang.com": "쿠팡",
-    "11st.co.kr": "11번가", "gmarket.co.kr": "G마켓", "auction.co.kr": "옥션", "ssg.com": "SSG",
-    "smartstore.naver.com": "네이버 스마트스토어", "brand.naver.com": "네이버 브랜드스토어",
-    "ohou.se": "오늘의집", "musinsa.com": "무신사", "lotteon.com": "롯데온", "danawa.com": "다나와",
-    "oliveyoung.co.kr": "올리브영", "kurly.com": "컬리", "himart.co.kr": "하이마트", "29cm.co.kr": "29CM",
+    "coupang.com": "쿠팡", "11st.co.kr": "11번가", "gmarket.co.kr": "G마켓", "auction.co.kr": "옥션",
+    "emart.ssg.com": "이마트몰", "ssg.com": "SSG", "lotteon.com": "롯데온",
+    "smartstore.naver.com": "네이버 스마트스토어", "brand.naver.com": "네이버 브랜드스토어", "shopping.naver.com": "네이버 쇼핑",
+    "danawa.com": "다나와", "enuri.com": "에누리", "e-himart.co.kr": "하이마트",
+    "samsung.com": "삼성닷컴", "lge.co.kr": "LG전자", "apple.com": "애플",
+    "ohou.se": "오늘의집", "hanssem.com": "한샘몰", "ikea.com": "이케아", "costco.co.kr": "코스트코",
+    "musinsa.com": "무신사", "29cm.co.kr": "29CM", "wconcept.co.kr": "W컨셉",
+    "oliveyoung.co.kr": "올리브영", "kurly.com": "컬리",
+    "yes24.com": "예스24", "aladin.co.kr": "알라딘", "hottracks.kyobobook.co.kr": "핫트랙스", "kyobobook.co.kr": "교보문고",
 }
+# AI에게 알려 주는 것: 물건 종류마다 어디서 찾으면 좋은지. 스킬 설명에 그대로 들어간다.
+GUIDE = ("가구와 인테리어는 오늘의집, 한샘몰, 이케아, 코스트코. 가전과 컴퓨터와 디지털 기기는 다나와, 하이마트, 삼성닷컴이나 LG전자 같은 "
+         "만든 회사의 공식몰. 옷과 신발과 가방은 무신사, 29CM, W컨셉. 화장품은 올리브영. 먹을거리와 생활용품은 컬리, 이마트몰. "
+         "책은 예스24, 알라딘, 교보문고. 어떤 물건이든 쿠팡은 한 곳 넣고, 11번가나 G마켓 같은 오픈마켓도 함께 본다.")
+KINDS = ("Product", "Book", "IndividualProduct")
 WON = re.compile(r"(?<![\d,.])(\d{1,3}(?:,\d{3})+|\d{4,9})\s*원")
 
 
@@ -50,7 +60,8 @@ class Item:
     shipping: str = ""
     photo_url: str = ""
     photo: object = None             # PIL 이미지. 화면에만 쓰고 저장하지 않는다.
-    specs: dict = field(default_factory=dict)   # AI가 페이지에서 보고 정리한 칸
+    source: str = "page"             # "page": 상품 페이지를 직접 읽음. "search": 쇼핑몰이 읽기를 막아 검색 결과에 나온 것만 앎
+    specs: dict = field(default_factory=dict)   # AI가 검색 결과를 보고 정리한 칸
     good: list = field(default_factory=list)
     watch: list = field(default_factory=list)
 
@@ -59,6 +70,18 @@ class Item:
         if self.rating is None:
             return ""
         return f"{self.rating:.1f}" + (f" ({self.reviews:,}개)" if self.reviews else "")
+
+    @property
+    def sure(self) -> bool:
+        """값을 페이지에서 직접, 어긋남 없이 읽었다."""
+        return self.price is not None and self.source == "page" and not self.unsure
+
+    @property
+    def note(self) -> str:
+        """값 옆에 붙이는 짧은 말."""
+        if self.source == "search":
+            return "검색에 나온 값" if self.price is not None else ""
+        return "값 확인 필요" if self.unsure else ""
 
     def cell(self, row: str) -> str:
         built_in = {"파는 곳": self.mall, "브랜드": self.brand, "배송비": self.shipping, "후기": self.review}
@@ -72,7 +95,17 @@ class Result:
     rows: list
     summary: str = ""
     at: datetime = field(default_factory=datetime.now)
-    failed: list = field(default_factory=list)   # 읽지 못한 쇼핑몰 이름
+    failed: list = field(default_factory=list)   # 읽지 못해 뺀 쇼핑몰 이름
+
+    @property
+    def indirect(self) -> list:
+        """직접 읽지 못해 검색에 나온 것만 보여 주는 쇼핑몰 이름."""
+        return list(dict.fromkeys(item.mall for item in self.items if item.source == "search"))
+
+    @property
+    def best(self):
+        """직접 읽은 값 가운데 가장 싼 물건. 없으면 None."""
+        return next((item for item in self.items if item.sure), None)
 
     @property
     def all_rows(self) -> list:
@@ -240,7 +273,7 @@ def products(page: str) -> list:
                 walk(child, depth + 1)
         elif isinstance(node, dict):
             kind = node.get("@type")
-            if kind == "Product" or (isinstance(kind, list) and "Product" in kind):
+            if kind in KINDS or (isinstance(kind, list) and any(k in KINDS for k in kind)):
                 out.append(node)
                 return
             for child in node.values():
@@ -328,7 +361,9 @@ def parse(page: str, url: str) -> list:
     if not name:
         return []
     low, high, currency = _offer(node)
-    tagged = amount(meta.get("product:price:amount")) or amount(meta.get("og:price:amount"))
+    tagged = next((n for n in (amount(meta.get(key)) for key in ("product:price:amount", "og:price:amount", "og:price")) if n), None)
+    if not (found or tagged or meta.get("og:type", "").lower() in ("product", "product.item", "og:product", "books.book")):
+        return []   # 상품 표식이 없는 쪽(검색 결과, 첫 화면, 안내문)은 상품으로 읽지 않는다
     text = visible(page)
     shown, shipping = _shown_price(text, name)
     price = low or tagged
@@ -341,6 +376,8 @@ def parse(page: str, url: str) -> list:
                 currency=currency or clean(meta.get("product:price:currency"), 6) or "KRW",
                 photo_url=_picture(node.get("image"), url) or _picture(meta.get("og:image", ""), url),
                 mall=mall_name(url, site), brand=clean(meta.get("product:brand"), 30))
+    if item.price is None and not item.photo_url:
+        return []   # 값도 사진도 없으면 비교할 것이 없다
     return [_finish(item, node)]
 
 
@@ -404,6 +441,16 @@ def _notes(entry: dict, item: Item) -> None:
             setattr(item, name, [text for text in (clean(v, 60) for v in values[:3]) if text])
 
 
+def _from_search(entry: dict):
+    """쇼핑몰이 읽기를 막았을 때, AI가 검색 결과에서 본 이름과 값으로 자리를 만든다. 사진은 없고, 검색에 나온 값이라고 표시된다."""
+    name, url = clean(entry.get("name")), entry["url"].strip()
+    if len(name) < 2 or not safe_url(url):
+        return None
+    price = entry.get("price")
+    return Item(url=url, name=name, price=amount(price) if isinstance(price, (int, float, str)) else None,
+                mall=mall_name(url), source="search")
+
+
 def gather(title, entries, rows=None, summary="", fetch=fetch, now=None) -> Result:
     """AI가 찾아 준 주소들을 읽어 값이 싼 순서로 정리한다. 사진과 값은 페이지에서 읽은 것만 쓴다."""
     wanted, seen = [], set()
@@ -418,8 +465,12 @@ def gather(title, entries, rows=None, summary="", fetch=fetch, now=None) -> Resu
     items, failed, known = [], [], set()
     for entry, found in zip(wanted, pages):
         if not found:
-            failed.append(mall_name(entry["url"]) or "알 수 없는 곳")
-            continue
+            shown = _from_search(entry)
+            if shown:
+                found = [shown]
+            else:
+                failed.append(mall_name(entry["url"]) or "알 수 없는 곳")
+                continue
         if len(found) == 1:
             _notes(entry, found[0])
         for item in found:
@@ -447,11 +498,14 @@ def report(result: Result, shown: bool) -> str:
     lines = []
     for i, item in enumerate(result.items, 1):
         digits, unit = money(item)
-        parts = [f"{i}번 {item.name}", digits + unit + (" (값 확인 필요)" if item.unsure else ""), item.mall]
+        parts = [f"{i}번 {item.name}", digits + unit + (f" ({item.note})" if item.note else ""), item.mall]
         parts += [p for p in (item.brand, "배송비 " + item.shipping if item.shipping else "", "후기 " + item.review if item.review else "") if p]
         lines.append(" / ".join(parts))
     head = ("화면에 사진과 비교표를 띄웠습니다. 표 내용을 하나하나 읽지 말고, 가장 싼 것과 눈에 띄는 차이만 한두 문장으로 말하세요. "
             "사용자는 \"2번 자세히\"라고 말하거나 사진을 눌러 하나를 자세히 볼 수 있습니다."
             if shown else "표를 띄울 화면이 없습니다. 아래 내용을 말로 짧게 알려 주세요.")
     tail = f"\n읽지 못한 곳: {', '.join(result.failed)}" if result.failed else ""
+    if result.indirect:
+        tail += (f"\n{', '.join(result.indirect)}은(는) 쇼핑몰이 읽기를 막아 사진 없이 검색에 나온 이름과 값만 띄웠습니다. "
+                 "그 값은 지금과 다를 수 있다고 한마디 덧붙이세요.")
     return head + "\n값이 싼 순서:\n" + "\n".join(lines) + tail
