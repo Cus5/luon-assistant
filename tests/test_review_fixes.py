@@ -341,8 +341,7 @@ def test_voice_that_cannot_start_playing_falls_back_to_the_built_in_voice(monkey
     from assistant import voice as voice_module
 
     spoken, events = [], []
-    speaker = voice_module.Voice.__new__(voice_module.Voice)
-    speaker.playing, speaker._stop = voice_module.threading.Event(), voice_module.threading.Event()
+    speaker = voice_module.Voice()
 
     def broken_player(path, stop=None, started=None):
         raise OSError("MCI 오류")
