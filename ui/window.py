@@ -14,6 +14,7 @@ from PIL import Image, ImageChops, ImageTk
 
 from .icons import glyph, panel
 from .orb import INK, Orb, backdrop
+from .seen import visible
 from .stage import Stage
 from .shop_canvas import ShopCanvas
 from assistant import shop as shopping
@@ -93,6 +94,7 @@ class Window(Stage):
         self.hovered, self.tip_job = None, None
         self.actions, self.timers = [], []
         self.last_poll = 0.
+        self.seen, self.seen_check = True, 0.
         self.shop = None
         shopping.BOARD.attached = True
         self.morning_day = self.morning_row = None
@@ -298,8 +300,19 @@ class Window(Stage):
         self.orb_item = self.c.create_image(x, y)
         self.last_frame = 0
 
+    def _watched(self, now):
+        """움직이는 그림이 지금 사용자 눈에 보이는가. 다른 화면이나 다른 창에 완전히 덮여 있으면 그리지 않는다."""
+        if self.shop or self.brief:
+            return False
+        if now >= self.seen_check and self.orb_item:
+            self.seen_check = now + .5
+            x, y = self.c.coords(self.orb_item)
+            reach = (self.orb_zoom or self.orb.size) * .3
+            self.seen = visible(self.root, [(x, y)] + [(x + a * reach, y + b * reach) for a in (-1, 1) for b in (-1, 1)])
+        return self.seen
+
     def _animate(self, now):
-        if not self.orb_item or self.root.state() != "normal":
+        if not self.orb_item or self.root.state() != "normal" or not self._watched(now):
             return
         state = self.s.state
         idle = state in ("keyboard", "standby", "starting")
@@ -696,7 +709,7 @@ class Window(Stage):
             if self.page=="timer" and not self.compact and now-self.last_poll>.4:
                 self._timers()
                 self.last_poll = now
-        self.root.after(36 if self.root.state()=="normal" else 200,self.tick)
+        self.root.after(36 if self.root.state()=="normal" else 200,self.tick)  # 가려져 있어도 답과 소리 크기 표시는 제때 챙긴다
 
     def close(self):
         self.s.close()
