@@ -12,6 +12,7 @@ from pathlib import Path
 from .intelligence import KINDS, SOURCES, Journal, clean, display, request
 from .morning import KST
 from .life import Life
+from .intent import no_argument, private_prefix
 from .projects import backup, inspect_project
 
 HELP = """자산 화면 · 동향 브리핑 · 동향 검색 주제 · 동향 분석 주제
@@ -162,7 +163,7 @@ class Desk:
             with output.open("x", encoding="utf-8") as handle:
                 handle.write(self.last_team)
             return f"PC에 저장했어요. {output.name}"
-        if re.fullmatch(r"(구매 초안|예약 초안|교환 초안|환불 초안|가격 기록|상품 비교|쇼핑 검색|AI 협업) (써|만들어|알려|보여|해)\s*줘[.!?]?",text):
+        if no_argument(text):
             return None
         life = self.life.command(text,day,confirm)
         if life is not None:
@@ -213,7 +214,10 @@ class Desk:
                 changed=db.execute("UPDATE runs SET rating=? WHERE id=? AND ok=1",(int(m[2]),int(m[1])))
                 return "다음 배정에 반영할게요." if changed.rowcount else "응답 번호를 확인하세요."
             if m:=re.fullmatch(r"일정 등록 (\d{4}-\d\d-\d\d \d\d:\d\d) (\d{1,4}) (.+)",text):
-                t=datetime.strptime(m[1],"%Y-%m-%d %H:%M").replace(tzinfo=KST)
+                try:
+                    t=datetime.strptime(m[1],"%Y-%m-%d %H:%M").replace(tzinfo=KST)
+                except ValueError:
+                    return "날짜나 시간이 맞지 않아요. 예시  일정 등록 2027-05-01 15:00 60 회의"
                 if not 1<=int(m[2])<=1440:
                     return "소요 시간은 1~1440분이에요."
                 end=t+timedelta(minutes=int(m[2]))
@@ -221,17 +225,27 @@ class Desk:
                     return "겹치는 일정이 있어 등록하지 않았어요."
                 db.execute("INSERT INTO events VALUES(?,?,?)",(t.isoformat(),end.isoformat(),m[3]))
                 return "PC 일정에 등록했어요."
-            if text=="PC 일정":
-                return "\n".join(f"{t[11:16]} {title}" for t,title in db.execute(
-                    "SELECT start,title FROM events WHERE substr(start,1,10)=? ORDER BY start",(day,))) or "등록된 일정 없음"
+            if m:=re.fullmatch(r"(?:(오늘|내일|모레)\s*)?PC\s*일정(?:\s*(오늘|내일|모레))?(?:\s*(?:좀\s*)?(?:알려|보여)\s*(?:줘|주세요))?[.?!]?",text,re.I):
+                if m[1] and m[2] and m[1]!=m[2]:
+                    return "조회할 날짜를 하나만 알려 주세요."
+                offset={None:0,"오늘":0,"내일":1,"모레":2}[m[1] or m[2]]
+                start=now.replace(hour=0,minute=0,second=0,microsecond=0)+timedelta(days=offset)
+                end=start+timedelta(days=1)
+                rows=db.execute("SELECT start,finish,title FROM events WHERE start<? AND finish>? ORDER BY start",
+                                (end.isoformat(),start.isoformat()))
+                items=[f"{max(t,start.isoformat())[11:16]}–{finish[11:16] if finish<end.isoformat() else '24:00'}  {title}"
+                       for t,finish,title in rows]
+                return f"{start:%m월 %d일} PC 일정\n"+("\n".join(items) or "등록된 일정 없음")
             if m:=re.fullmatch(r"통화 메모 (.+?)\s*\|\s*(.+)",text):
                 priority="긴급" if re.search("긴급|응급|즉시",m[2]) else "광고 후보" if "광고" in m[2] else "확인 대기"
                 db.execute("INSERT INTO calls VALUES(?,?,?,?)",(day,m[1],m[2][:250],priority))
                 return priority+" · 직접 입력한 메모를 저장했어요."
             if text=="통화 목록":
                 return "\n".join(" · ".join(r) for r in db.execute("SELECT * FROM calls ORDER BY rowid DESC LIMIT 10")) or "통화 메모 없음"
-        if m:=re.fullmatch(r"전화 준비 ([0-9-]{3,15}) (.+)",text):
+        if m:=re.fullmatch(r"전화 준비 (\d{2,4}(?:-\d{3,4}-\d{4}|\d{1,7})) (.+)",text):
             return f"전화 앱에 입력할 번호 {m[1]}\n안녕하세요. 루온 AI 비서입니다. {m[2]} 문의드립니다.\n발신하지 않았어요."
+        if private_prefix(text):
+            return "내용을 확인해 주세요. PC에서만 처리하며 외부로 보내지 않았어요.\n전화 준비 번호 용건 · 통화 메모 발신자 | 용건 · 예약 초안 내용"
         if text.startswith(("쇼핑 검색 ","상품 비교 ","AI 협업 ","근거 분석 ")):
             if self.stop.is_set() or offline:
                 return "외부 요청이 중지된 상태예요."
@@ -261,6 +275,8 @@ class Desk:
                     if not self.stop.is_set() and webbrowser.open(base+urllib.parse.quote(m[1])):
                         done.append(site)
                 return "검색 창 열기 요청  "+(", ".join(done) or "실패")
-        if text.startswith(("전화 준비 ","통화 메모 ","일정 등록 ","예약 후보 ")) or text in ("AI 협업","상품 비교","쇼핑 검색","예측 평가","AI 평가"):
+        if re.match(r"일정 등록\s+\d",text):
+            return "날짜, 시각, 소요 시간(분), 제목을 적어 주세요. 예시  일정 등록 2027-05-01 15:00 60 회의"
+        if text in ("AI 협업","상품 비교","쇼핑 검색","예측 평가","AI 평가"):
             return HELP
         return None

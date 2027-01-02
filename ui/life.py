@@ -43,7 +43,10 @@ class Life:
                 if len(parts)!=8 or not parts[0]:
                     return "상품 등록 이름 | 가격 | 배송비 | 성능 | 평점 | 후기수 | AS | 단점"
                 name,p,s,perf,r,n,service,d=parts
-                values=(name,int(p),int(s),float(perf),float(r),int(n),float(service),d)
+                try:
+                    values=(name,int(p),int(s),float(perf),float(r),int(n),float(service),d)
+                except ValueError:
+                    return "가격, 배송비, 성능, 평점, 후기 수, AS는 숫자로 적어 주세요."
                 if rank_products([values],10**13)=="예산 내 평가 자료 없음":
                     return "가격과 0~5점 범위의 평가를 확인하세요."
                 db.execute("INSERT OR REPLACE INTO products VALUES(?,?,?,?,?,?,?,?)",values)
@@ -60,7 +63,10 @@ class Life:
                     return "가격 기록이 없어요."
                 return f"90일 내 입력 {len(prices)}건 · 최저 {min(prices):,}원 · 중앙값 {statistics.median(prices):,.0f}원 · 최근 {prices[-1]:,}원"
             if m:=re.fullmatch(r"(배송|보증|소모품|구독|공부) 관리 (\d{4}-\d\d-\d\d) (.+?) \| (.+)",text):
-                date.fromisoformat(m[2])
+                try:
+                    date.fromisoformat(m[2])
+                except ValueError:
+                    return "관리 날짜를 확인해 주세요. 예시  2027-05-01"
                 db.execute("INSERT OR REPLACE INTO tracked VALUES(?,?,?,?)",(m[1],m[3],m[2],m[4]))
                 return "관리 목록에 저장했어요."
             if text=="생활 관리":
@@ -83,7 +89,6 @@ class Life:
             if text=="초안 목록":
                 return "\n".join(f"#{i} {kind} · {body} · {state}" for i,kind,body,state in db.execute(
                     "SELECT * FROM requests ORDER BY id DESC LIMIT 20")) or "초안 없음"
-            if text.startswith(("상품 등록","상품 순위","가격 기록","배송 관리","보증 관리","구독 관리","소모품 관리",
-                                "공부 관리","구매 초안","예약 초안","환불 초안","교환 초안","초안 검토")):
+            if re.match(r"(?:상품 순위|(?:배송|보증|구독|소모품|공부) 관리|초안 검토)\s+\d",text):
                 return "명령 형식을 확인하세요. 개인 정보나 결제 정보는 입력하지 마세요."
         return None
