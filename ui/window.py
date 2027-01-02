@@ -7,13 +7,14 @@ import sqlite3
 import sys
 import time
 import tkinter as tk
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from tkinter import font
 
-from PIL import Image, ImageChops, ImageTk
+from PIL import Image, ImageTk
 
 from .icons import glyph, panel
-from .orb import INK, Orb, backdrop
+from .orb import INK, Orb, backdrop, compose_frame
 from .stage import Stage
 from .morning import KST, claim_day, load_report
 from .briefing import accounts
@@ -49,6 +50,8 @@ TOOLS = {"consult_council": "여러 AI의 의견을 모으고 있어요", "get_w
 class Window(Stage):
     def __init__(self, session):
         self.s = session
+        self.renderer = ThreadPoolExecutor(1, thread_name_prefix="luon-frame")
+        self.pending_frame = None
         self.root = root = tk.Tk()
         root.withdraw()
         self.name = session.config.name
@@ -295,9 +298,21 @@ class Window(Stage):
     def _animate(self, now):
         if not self.orb_item or self.root.state() != "normal":
             return
+        if self.pending_frame is not None:
+            item, future = self.pending_frame
+            if not future.done():
+                return
+            self.pending_frame = None
+            if item == self.orb_item and not future.cancelled() and future.exception() is None:
+                im = future.result()
+                if self.c.itemcget(item, "image") and self.frame.width() == im.width:
+                    self.frame.paste(im)
+                else:
+                    self.frame = ImageTk.PhotoImage(im)
+                    self.c.itemconfig(item, image=self.frame)
         state = self.s.state
         idle = state in ("keyboard", "standby", "starting")
-        if now-self.last_frame < ((1/8 if idle else 1/20) if self.orb_zoom else (1/13 if idle else 1/26)):
+        if now-self.last_frame < (1/6 if idle else 1/18):
             return
         self.phase += min(.1, now-self.last_frame) * (.44 if idle else 1.85 if state=="thinking" else 1.)
         self.last_frame = now
@@ -305,14 +320,9 @@ class Window(Stage):
         if state == "speaking":
             energy = abs(math.sin(now*6) * math.cos(now*2))
         self.smooth += (energy-self.smooth)*.45
-        im = ImageChops.add(self.orb_bg,self.orb.render(self.phase,self.smooth,float(state=="thinking")))
-        if self.orb_zoom:
-            im = im.resize((self.orb_zoom, self.orb_zoom), Image.Resampling.BILINEAR)
-            if self.c.itemcget(self.orb_item, "image") and self.frame.width() == self.orb_zoom:
-                self.frame.paste(im)  # reusing the large picture is much cheaper than making a new one
-                return
-        self.frame = ImageTk.PhotoImage(im)
-        self.c.itemconfig(self.orb_item,image=self.frame)
+        # Only plain image data crosses threads. A slow renderer never queues stale frames.
+        self.pending_frame = self.orb_item, self.renderer.submit(
+            compose_frame, self.orb, self.orb_bg, self.phase, self.smooth, float(state=="thinking"), self.orb_zoom)
 
     def _composer(self):
         self.entry_hint = {"home":f"{self.name}에게 물어보세요", "chat":"메시지 입력", "notes":"새 메모 작성",
@@ -358,9 +368,9 @@ class Window(Stage):
 
     def _home(self):
         self._orb(223,189,238)
-        self.pill(82,443,114,"메모",lambda:self.go("notes"),"note","#ffca79")
-        self.pill(207,443,118,"타이머",lambda:self.go("timer"),"timer","#65dcec")
-        self.pill(346,443,140,"목표와 학습",lambda:self.go("tasks"),"check","#b298ff")
+        self.pill(82,443,114,"메모",lambda:self.go("notes"),"note","#86bcff")
+        self.pill(207,443,118,"타이머",lambda:self.go("timer"),"timer","#86bcff")
+        self.pill(346,443,140,"목표와 학습",lambda:self.go("tasks"),"check","#86bcff")
         if self.review:
             self.c.create_oval(401,425,408,432,fill="#8b96ff",outline="")
         if self.messages:
@@ -661,6 +671,9 @@ class Window(Stage):
             except queue.Empty:
                 break
         self._morning(now)
+        if self.brief or self.root.state() == "iconic":
+            self.root.after(120, self.tick)
+            return
         if self.layout != (self.page,self.compact,self.s.mic,self.s.provider,self.question):
             self.draw()
         if self.question and self.staged:
@@ -674,6 +687,7 @@ class Window(Stage):
         self.root.after(36 if self.root.state()=="normal" else 200,self.tick)
 
     def close(self):
+        self.renderer.shutdown(wait=False, cancel_futures=True)
         self.s.close()
         self.root.destroy()
 

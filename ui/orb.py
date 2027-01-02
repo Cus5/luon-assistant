@@ -25,6 +25,14 @@ def backdrop(width, height, radius):
     return Image.fromarray(np.uint8(np.clip(sky, 0, 255)))
 
 
+def compose_frame(orb, background, phase, energy, hue, zoom):
+    from PIL import ImageChops
+    image = ImageChops.add(background, orb.render(phase, energy, hue))
+    if zoom:
+        image = image.resize((zoom, zoom), Image.Resampling.BILINEAR)
+    return image
+
+
 class Orb:
     """A rotating bundle of fine curves. Separate light layers keep crossings bright."""
 
@@ -40,8 +48,13 @@ class Orb:
     def _shade(self):
         y, x = np.indices((self.size, self.size), dtype="f") / (self.size/2) - 1
         r = np.hypot(x, y)
-        light = np.exp(-((r-.66)**2)*12)
-        return ((light * .27 + .12) * np.clip(4.4 - 5 * r, 0, 1)).astype("f")
+        # The glass rim and reflections are stationary. Cache the RGB surface once.
+        rim = np.exp(-((r-.92)*self.size*.23)**2)
+        inside = np.clip((.93-r)*self.size*.5, 0, 1)
+        sky = np.exp(-((x+.49)**2 + (y+.65)**2)*7)
+        floor = np.exp(-((x-.28)**2 + (y-.73)**2)*5)
+        base = (.16 + sky*.68 + floor*.85 + .18*r)*inside
+        return (base[...,None]*[40,77,169] + rim[...,None]*[66,110,175]).astype("f")
 
     def render(self, t, energy=0, hue=0):
         u, v = self.u, self.v
@@ -76,6 +89,6 @@ class Orb:
         light = values @ colors
         base = Image.fromarray(np.uint8(np.clip(light, 0, 255)))
         bloom = np.asarray(base.filter(ImageFilter.GaussianBlur(self.size*.029)))
-        light = light * 1.08 + bloom * .78 + self.shade[..., None]*[5, 14, 88]
+        light = light * (.48 + .42 * energy) + bloom * .44 + self.shade
         light[..., 0] += np.maximum(0, light[..., 1] - 120)*.86
         return Image.fromarray(np.uint8(np.clip(light, 0, 255)))
