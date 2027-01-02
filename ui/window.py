@@ -17,6 +17,8 @@ from .orb import INK, Orb, backdrop
 from .seen import visible
 from .stage import Stage, guide_rows
 from .shop_canvas import ShopCanvas
+from .explain_canvas import ExplainCanvas
+from assistant import explain as explaining
 from assistant import shop as shopping
 from .morning import KST, claim_day, load_report
 from .briefing import accounts
@@ -97,6 +99,8 @@ class Window(Stage):
         self.seen, self.seen_check = True, 0.
         self.shop = None
         shopping.BOARD.attached = True
+        self.explain = None
+        explaining.BOARD.attached = True
         self.morning_day = self.morning_row = None
         self.morning_manual = False
         self.brief = None
@@ -288,6 +292,8 @@ class Window(Stage):
             self.brief.close()
         if self.shop:
             self.shop.close()
+        if self.explain:
+            self.explain.close()
         if not self.question:
             self.compact = not self.compact
             self._resize()
@@ -315,7 +321,7 @@ class Window(Stage):
 
     def _watched(self, now):
         """움직이는 그림이 지금 사용자 눈에 보이는가. 다른 화면이나 다른 창에 완전히 덮여 있으면 그리지 않는다."""
-        if self.shop or self.brief:
+        if self.shop or self.brief or getattr(self, "explain", None):
             return False
         if now >= self.seen_check and self.orb_item:
             self.seen_check = now + .5
@@ -640,6 +646,8 @@ class Window(Stage):
         elif kind == "confirm":
             if self.shop:
                 self.shop.close()   # 확인 질문은 이 화면 아래에 있다
+            if self.explain:
+                self.explain.close()
             if getattr(self, "brief", None):
                 self.brief.close()
             if self.compact:
@@ -684,7 +692,8 @@ class Window(Stage):
             self.morning_row = self.last_doc = self.layout = None
             self.last_render = None
         if self.question or self.brief or (not self.morning_manual and
-                (now < self.morning_poll or self.compact or self.entry.get() or getattr(self, "shop", None))):
+                (now < self.morning_poll or self.compact or self.entry.get() or getattr(self, "shop", None)
+                 or getattr(self, "explain", None))):
             return
         self.morning_poll = now + 1
         source = getattr(self.s.config, "morning_report", "")
@@ -706,6 +715,8 @@ class Window(Stage):
                 self.mini()
             if getattr(self, "shop", None):
                 self.shop.close()   # 두 화면이 겹쳐 하나가 가려지지 않게 한다
+            if getattr(self, "explain", None):
+                self.explain.close()
             self.brief = BriefCanvas(self, accounts(load_report(source), clock))
 
     def _shopping(self, kind, value):
@@ -713,6 +724,8 @@ class Window(Stage):
         if kind == "show":
             if self.compact:
                 self.mini()
+            if self.explain:
+                self.explain.close()   # 한 번에 한 화면만 띄운다
             if self.shop:
                 self.shop.show(value)
             else:
@@ -725,6 +738,22 @@ class Window(Stage):
                 self.shop = ShopCanvas(self, shopping.BOARD.result)
             if self.shop:
                 self.shop.detail(value) if kind == "detail" else self.shop.back()
+
+    def _explaining(self, kind, value):
+        """설명 화면을 띄우거나(show), 하는 법에서 지금 보는 단계를 옮긴다(step)."""
+        if kind == "show":
+            if self.compact:
+                self.mini()
+            if self.shop:
+                self.shop.close()   # 한 번에 한 화면만 띄운다
+            if getattr(self, "brief", None):
+                self.brief.close()
+            if self.explain:
+                self.explain.show(value)
+            else:
+                self.explain = ExplainCanvas(self, value)
+        elif self.explain:
+            self.explain.select(value)
 
     def tick(self):
         """화면을 한 번 챙기고 다음 차례를 잡는다. 한 번 잘못돼도 화면이 영영 멈추지 않게 한다."""
@@ -762,11 +791,16 @@ class Window(Stage):
         order = None if self.question else shopping.BOARD.take()   # 확인 질문 위에 다른 화면을 덮지 않는다
         if order:
             self._shopping(*order)
+        order = None if self.question else explaining.BOARD.take()
+        if order:
+            self._explaining(*order)
         self._morning(now)
         if self.layout != (self.page,self.compact,self.s.mic,self.s.provider,self.question):
             self.draw()
         if self.shop:
             self.shop.hold()   # 다시 그리면 새 위젯이 이 화면 위로 올라온다
+        elif getattr(self, "explain", None):
+            self.explain.hold()
         elif self.brief:
             tk.Misc.lift(self.brief)
         if self.question and self.staged:

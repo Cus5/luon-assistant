@@ -12,6 +12,7 @@ from pathlib import Path
 import main
 from assistant.ears import Ears, Transcriber, split_wake_word
 from assistant.skills import run_skill
+from assistant import explain as explaining
 from assistant import shop as shopping
 try:
     from assistant.bargein import speak
@@ -241,6 +242,11 @@ class Session:
             picked = shopping.BOARD.heard(text)   # 물건 찾기 화면이 떠 있을 때의 "2번 자세히"
             if picked:
                 self.events.put(("notice", picked))
+                self.state = "standby" if self.mic else "keyboard"
+                return
+            step = explaining.BOARD.heard(text)   # 하는 법이 떠 있을 때의 "다음", "2번 다시"
+            if step:
+                self._say(step)
                 self.state = "standby" if self.mic else "keyboard"
                 return
         self.state, self.tool = "thinking", ""
