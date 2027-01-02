@@ -215,8 +215,41 @@ class Session:
             if heard and self.requests.empty():
                 self.requests.put_nowait(heard)
 
+    def _compare_products(self, text):
+        parts = text.split(maxsplit=2)
+        query = parts[2].strip()
+        limit = None
+        match = re.fullmatch(r"(\d+)\s+(.+)", query)
+        if text.startswith("상품 비교") and match and len(match[1]) <= 12:
+            limit, query = int(match[1]), match[2]
+        label = query if limit is None else f"{query} · {limit:,}원 이하"
+        try:
+            if not self._silent_confirm(f"‘{label}’ 상품을 온라인에서 찾아 사진과 표로 비교할까요?"):
+                return
+            if self.stop.is_set() or self.desk.stop.is_set():
+                return
+            self.state = "thinking"
+            if shopping.naver_keys():
+                result = shopping.gather(label, search=query, max_price=limit)
+                if self.stop.is_set() or self.desk.stop.is_set():
+                    return
+                if result.items:
+                    shopping.BOARD.post("show", result)
+                    return
+            if self.local:
+                self.events.put(("desk", "상품을 조회할 수 없어요. 쇼핑 검색 연결을 확인해 주세요."))
+                return
+            self._ask(f"다음 제품을 실제 상품 페이지에서 찾아 사진 비교표로 보여 줘. {label}")
+        except Exception:
+            self.events.put(("desk", "상품 조회에 실패했어요. 연결과 검색어를 확인해 주세요."))
+        finally:
+            self.state = "standby" if self.mic else "keyboard"
+
     def _ask(self, text, briefing=False):
         if not briefing:
+            if self.desk and re.fullmatch(r"(?:쇼핑 검색|상품 비교)\s+\S.*", text):
+                if not self.offline_launch and not self.desk.stop.is_set():
+                    return self._compare_products(text)
             if self.desk:
                 try:
                     result = self.desk.command(text, self._silent_confirm, self.config, self.offline_launch)
